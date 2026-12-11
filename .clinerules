@@ -1,0 +1,13 @@
+# SDD rules for Cline
+
+1. The specification is the single source of truth. It lives in `specs/`.
+2. Before writing code for any feature: read the relevant spec file and list the
+   FR IDs it satisfies. Do not implement anything not covered by a spec.
+3. Workflow per feature: spec → plan (create `specs/<feature>/plan.md`) →
+   task checklist → implement in small, testable steps → run tests → update spec
+   status header (`Status: implemented`).
+4. Always write/update tests alongside code. Never mark a task complete with
+   failing tests.
+5. Keep diffs small; explain each change in terms of FR IDs.
+6. If implementation reveals a spec gap, STOP and ask; do not invent requirements.
+7. Commit style: `feat(<feature>): FR-012 add endpoint` referencing spec IDs.
