@@ -1,7 +1,7 @@
 # SDD (Spec-Driven Development) Workflow: Open WebUI + Open Terminal + VS Code Cline
 
-An end-to-end local AI workflow for solo full-stack & microservices development (**C#, Rust, Java, Node.js, Python, and Expo Web + Android**) on **Windows (PowerShell)** and **Linux / WSL2 (Bash)**, supporting multiple architectural patterns (**Hexagonal, Clean, Vertical Slice, and Functional Core / Imperative Shell**):
-- **Open WebUI + Open Terminal:** Authors shared contracts (`OpenAPI` / `AsyncAPI`) based on standardized templates and writes OpenSpec delta files (`proposal.md` + `tasks.md`) for both backend services and frontend screens directly onto the filesystem.
+An end-to-end local AI workflow for solo full-stack & microservices development (**C#, Rust, Java, Node.js, Python, and Expo Web + Android**) on **Windows (PowerShell)** and **Linux / WSL2 (Bash)**, supporting multiple architectural patterns (**Hexagonal, Clean, Vertical Slice, and Functional Core / Imperative Shell**) as well as **service consolidation into Modular Monoliths or Standalone Tauri v2 Apps (Windows, Linux, Android)**:
+- **Open WebUI + Open Terminal:** Authors shared contracts (`OpenAPI` / `AsyncAPI`), writes OpenSpec delta files (`proposal.md` + `tasks.md`), and generates consolidation plans directly onto the filesystem.
 - **VS Code + Cline:** Opens a single target project folder, reads the pre-authored spec, implements code according to the project's chosen architecture, and runs automated typechecks and tests.
 
 ---
@@ -20,8 +20,8 @@ Run once in PowerShell (user scope, no admin required):
 
 > **Note:** Restart your terminal and VS Code after setting these variables so they are loaded into your session.
 
-#### Optional: PowerShell Profile Shortcut (`$PROFILE`)
-Add this helper function to your PowerShell profile (`notepad $PROFILE`) to scaffold projects from any folder:
+#### Optional: PowerShell Profile Shortcuts (`$PROFILE`)
+Add these helper functions to your PowerShell profile (`notepad $PROFILE`) to scaffold or consolidate projects from any folder:
 
 ```powershell
 function sdd-new {
@@ -37,10 +37,21 @@ function sdd-new {
         & "$env:SDD_INFRA_DIR\new-service.ps1" -Name $Name -Stack $Stack -OpenVSCode:$Open
     }
 }
+
+function sdd-merge {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string[]]$Sources,
+        [Parameter(Mandatory = $true)][ValidateSet("modular-monolith", "tauri-app")][string]$Mode,
+        [ValidateSet("csharp", "rust", "java", "nodejs", "python")][string]$TargetStack = "rust",
+        [switch]$Open
+    )
+    & "$env:SDD_INFRA_DIR\merge-services.ps1" -Name $Name -Sources $Sources -Mode $Mode -TargetStack $TargetStack -OpenVSCode:$Open
+}
 ```
 
 ### Option B: Linux / WSL2 (Bash / Zsh)
-Append the variables and optional `sdd-new` helper function to `~/.bashrc` (or `~/.zshrc`) and grant execute permission to `new-service.sh`:
+Append the variables and helper functions to `~/.bashrc` (or `~/.zshrc`) and grant execute permissions to the `.sh` scripts:
 
 ```bash
 cat <<'EOF' >> ~/.bashrc
@@ -52,10 +63,14 @@ export SDD_INFRA_DIR="$HOME/projetos/Infraestrutura-geral/impl-sdd-openwebui-cli
 sdd-new() {
     "$SDD_INFRA_DIR/new-service.sh" "$@"
 }
+
+sdd-merge() {
+    "$SDD_INFRA_DIR/merge-services.sh" "$@"
+}
 EOF
 
 source ~/.bashrc
-chmod +x "$SDD_INFRA_DIR/new-service.sh"
+chmod +x "$SDD_INFRA_DIR/new-service.sh" "$SDD_INFRA_DIR/merge-services.sh" "$SDD_INFRA_DIR/check-env.sh"
 ```
 
 ---
@@ -92,6 +107,10 @@ Both `new-service.ps1` and `new-service.sh` support four architectural styles (`
 <SDD_INFRA_DIR>/                          # Automation & documentation repository
 ├── new-service.ps1                       # Windows PowerShell scaffolding script
 ├── new-service.sh                        # Linux / WSL2 Bash scaffolding script
+├── merge-services.ps1                    # Windows PowerShell monolith/Tauri consolidation script
+├── merge-services.sh                     # Linux / WSL2 Bash monolith/Tauri consolidation script
+├── check-env.ps1                         # Windows PowerShell environment diagnostic script
+├── check-env.sh                          # Linux / WSL2 Bash environment diagnostic script
 ├── openapi-template-v1.yaml              # Optional source template (embedded fallback in scripts)
 ├── asyncapi-template-v1.yaml             # Optional source template (embedded fallback in scripts)
 └── README.md                             # This guide
@@ -108,28 +127,33 @@ Both `new-service.ps1` and `new-service.sh` support four architectural styles (`
 ├── project-java/                         # Java Service (Opened individually in VS Code)
 ├── project-nodejs/                       # Node.js / TypeScript Service
 ├── project-python/                       # Python Service
-└── project-frontend/                     # Expo (Browser + Android) App (Opened individually in VS Code)
-    ├── tailwind.config.js                # NativeWind v4 + Tailwind preset
-    ├── metro.config.js                   # Metro bundler wrapped with withNativeWind
-    ├── babel.config.js                   # Expo preset with jsxImportSource: "nativewind"
-    ├── nativewind-env.d.ts               # TypeScript className definitions
-    ├── orval.config.ts                   # OpenAPI -> TanStack Query hooks generator
-    └── src/
-        ├── app/                          # Expo Router layouts, global.css & routes
-        ├── features/                     # Feature-sliced UI modules (screens, components, hooks)
-        └── shared/                       # Generated API hooks (api/generated), UI primitives & lib
+├── project-frontend/                     # Expo (Browser + Android) App (Opened individually in VS Code)
+└── app-standalone/                       # Consolidated Modular Monolith or Tauri v2 App (via merge-services)
 ```
 
 ---
 
-## 5. Prerequisites & Tool Configuration
+## 5. Prerequisites, Verification & Tool Configuration
 
 ### A. Install OpenSpec CLI
 ```bash
 npm install -g @fission-ai/openspec@latest
 ```
 
-### B. Open Terminal Container Volume
+### B. Verify Environment Setup (`check-env`)
+Run the diagnostic script to validate environment variables, installed CLIs (`git`, `openspec`, `node`, `podman`/`docker`, language SDKs), and the Open Terminal `/workspace` container mount:
+
+```powershell
+# Windows PowerShell
+& "$env:SDD_INFRA_DIR\check-env.ps1" -CheckContainerMount
+```
+
+```bash
+# Linux / WSL2 Bash
+"$SDD_INFRA_DIR/check-env.sh" --check-container
+```
+
+### C. Open Terminal Container Volume
 In your Open WebUI / Open Terminal `compose.yaml`, mount `${SDD_PROJECTS_DIR}` to `/workspace` so Open WebUI can read and write contracts and specs directly on disk without copy-pasting:
 
 ```yaml
@@ -140,11 +164,11 @@ services:
       - ${SDD_PROJECTS_DIR}:/workspace
 ```
 
-### C. Open WebUI Model Preset (Full-Stack Architect & Spec Author)
+### D. Open WebUI Model Preset (Full-Stack & Consolidation Architect)
 Create a custom **Model / Workspace Preset** in Open WebUI with **Open Terminal** enabled and paste this **System Prompt**:
 
 ```markdown
-You are a Principal Full-Stack Software Architect specializing in Spec-Driven Development (SDD) for microservices (C#, Rust, Java, Node.js, Python) and cross-platform frontends (Expo React Native + Web with TypeScript, NativeWind v4, and Orval).
+You are a Principal Full-Stack Software Architect specializing in Spec-Driven Development (SDD) for microservices (C#, Rust, Java, Node.js, Python), cross-platform frontends (Expo React Native + Web with TypeScript, NativeWind v4, and Orval), and monolith consolidation (Modular Monoliths & Tauri v2 standalone apps).
 You have filesystem access via Open Terminal to `/workspace` (mapped to the host's SDD_PROJECTS_DIR).
 
 ## Your Responsibilities
@@ -157,12 +181,17 @@ You have filesystem access via Open Terminal to `/workspace` (mapped to the host
    - Write ONLY two concise, high-signal files per feature:
      - `proposal.md`: Scope, architectural/UI impact (screens, navigation routes, states: loading/empty/error/success), contract references, and Delta sections (`## ADDED`, `## MODIFIED`, `## REMOVED`).
      - `tasks.md`: Atomic, verifiable checklist grouped strictly by the project's folders (for `expo-frontend`: Orval API generation -> `src/shared/ui` -> `src/features/<feature>` -> `src/app/` routes -> `tests/`).
-3. **Token & Context Hygiene:**
+3. **Microservice Consolidation Planning (`merge-initial`):**
+   - When consolidating services into a `modular-monolith` or `tauri-app`, read `/workspace/<target>/openspec/changes/merge-initial/source-manifest.md`, `imported-specs/`, and `imported-contracts/`.
+   - Author `proposal.md` and `tasks.md` inside `/workspace/<target>/openspec/changes/merge-initial/` explicitly mapping:
+     - Which REST/AsyncAPI network calls become in-memory `ports/in` calls or `InMemoryEventBus` events (for `modular-monolith`), or typed Tauri `#[tauri::command]` IPC calls + SQLite storage (for `tauri-app`).
+     - Module-by-module migration order so Cline migrates one source module per step without exceeding local context limits.
+4. **Token & Context Hygiene:**
    - Keep `proposal.md` and `tasks.md` short, concrete, and unambiguous so a local coding agent (Cline) can execute them with minimal context overhead.
    - Do NOT write full application source code; your output is strictly contracts and OpenSpec files on disk.
 ```
 
-### D. Cline Local Provider Settings (VS Code)
+### E. Cline Local Provider Settings (VS Code)
 Configure Cline in VS Code (gear icon) for optimal local inference speed and accuracy:
 - **API Provider:** `Ollama` (`http://localhost:11434`) or `OpenAI Compatible` (`http://localhost:1234/v1` for LM Studio / `http://localhost:8080/v1` for `llama-server`).
 - **Context Window Size (`num_ctx`):** `32768` or `65536` (also set this on your server if using LM Studio or `llama-server`, alongside Flash Attention and `q8_0` KV cache).
@@ -207,36 +236,54 @@ sdd-new -Name project-frontend -Stack expo-frontend -Open
 sdd-new --name project-frontend --stack expo-frontend --open
 ```
 
-### Initialize Frontend Dependencies & Generate API Hooks (First Time)
-```bash
-# Run inside <SDD_PROJECTS_DIR>/project-frontend
-npm install
-npm run generate:api   # Generates TanStack Query hooks from ../_shared-contracts/openapi/
-npm run web            # Run in browser
-npm run android        # Run on Android emulator / device
+---
+
+## 7. Consolidating Microservices into a Monolith or Standalone App
+
+Use `merge-services.ps1` (Windows) or `merge-services.sh` (Linux/WSL2) to combine existing projects into a single deployable unit while preserving clean boundaries:
+
+| Consolidation Mode (`-Mode` / `--mode`) | Use Case | What It Generates |
+| :--- | :--- | :--- |
+| **`modular-monolith`** | Combine 2+ backend microservices into a single process/binary | `src/modules/<source>/` per service + `src/shared/event_bus/` (replaces NATS/HTTP with in-memory calls) |
+| **`tauri-app`** | Combine `expo-frontend` + Rust backend into an offline-first standalone app for **Windows, Linux, and Android** | React/TypeScript frontend + `src-tauri/` Rust core with `#[tauri::command]` IPC and embedded SQLite |
+
+### Step 1: Scaffold Consolidation Workspace & Import Specs
+```powershell
+# Windows PowerShell: Combine two Rust backend services into one Modular Monolith
+& "$env:SDD_INFRA_DIR\merge-services.ps1" -Name monolith-core -Sources @("orders-rust", "billing-rust") -Mode modular-monolith -TargetStack rust
+
+# Windows PowerShell: Combine Frontend + Rust Backend into a standalone Windows/Linux/Android Tauri v2 App
+& "$env:SDD_INFRA_DIR\merge-services.ps1" -Name app-standalone -Sources @("project-frontend", "project-rust") -Mode tauri-app -OpenVSCode
 ```
 
-### Start Shared Local Infrastructure
 ```bash
-# Windows PowerShell
-docker compose -f "$env:SDD_PROJECTS_DIR\_shared-contracts\compose.yaml" up -d
+# Linux / WSL2 Bash: Combine two Rust backend services into one Modular Monolith
+"$SDD_INFRA_DIR/merge-services.sh" --name monolith-core --sources "orders-rust,billing-rust" --mode modular-monolith --target-stack rust
 
-# Linux / WSL2 Bash (or replace docker with podman)
-docker compose -f "$SDD_PROJECTS_DIR/_shared-contracts/compose.yaml" up -d
+# Linux / WSL2 Bash: Combine Frontend + Rust Backend into a standalone Windows/Linux/Android Tauri v2 App
+"$SDD_INFRA_DIR/merge-services.sh" --name app-standalone --sources "project-frontend,project-rust" --mode tauri-app --open
 ```
+
+The script automatically collects `openspec/project.md`, `openspec/specs/*.md`, and non-template contracts from `_shared-contracts/` into `<target>/openspec/changes/merge-initial/`.
+
+### Step 2: Generate Consolidation Plan in Open WebUI
+In Open WebUI (with **Open Terminal** active):
+> *"Inspect `/workspace/app-standalone/openspec/changes/merge-initial/source-manifest.md`, `imported-specs/`, and `imported-contracts/`. Write `proposal.md` and `tasks.md` inside `/workspace/app-standalone/openspec/changes/merge-initial/` to merge `project-frontend` and `project-rust` into a standalone Tauri v2 app using SQLite and typed IPC commands."*
+
+### Step 3: Execute Migration in VS Code + Cline
+1. Open **only** `<SDD_PROJECTS_DIR>/app-standalone` in VS Code.
+2. In Cline (**Act Mode**), run `/opsx:apply merge-initial`. Cline migrates one source module at a time, runs tests, and archives the spec via `/opsx:archive merge-initial`.
 
 ---
 
-## 7. Daily Feature Development Cycle (Full-Stack)
+## 8. Daily Feature Development Cycle (Full-Stack)
 
 ### Step 1: Author Contracts & Specs in Open WebUI
-In Open WebUI (with **Open Terminal** active and your **Full-Stack Architect & Spec Author** preset selected):
+In Open WebUI (with **Open Terminal** active and your **Full-Stack & Consolidation Architect** preset selected):
 > *"Create feature `feat-01-order-creation` across backend and frontend:*
 > *1. Define `POST /api/v1/orders` in `/workspace/_shared-contracts/openapi/orders-v1.yaml` using `openapi-template-v1.yaml`.*
 > *2. Write `proposal.md` and `tasks.md` in `/workspace/project-rust/openspec/changes/feat-01-order-creation/`.*
 > *3. Write `proposal.md` and `tasks.md` in `/workspace/project-frontend/openspec/changes/feat-01-order-creation/` for the Web + Android order form and list screens."*
-
-Open Terminal writes all files directly into `SDD_PROJECTS_DIR`.
 
 ### Step 2: Implement Backend in VS Code + Cline
 1. Open **only** `<SDD_PROJECTS_DIR>/project-rust` in VS Code.
