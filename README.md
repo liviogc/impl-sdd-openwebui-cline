@@ -14,8 +14,8 @@ Configure two environment variables (`SDD_PROJECTS_DIR` and `SDD_INFRA_DIR`) so 
 Run once in PowerShell (user scope, no admin required):
 
 ```powershell
-[Environment]::SetEnvironmentVariable("SDD_PROJECTS_DIR", "C:\Projetos\SDD-projects", "User")
-[Environment]::SetEnvironmentVariable("SDD_INFRA_DIR", "C:\Projetos\Infraestrutura-geral\impl-sdd-openwebui-cline", "User")
+[Environment]::SetEnvironmentVariable("SDD_PROJECTS_DIR", "C:\SDD-projects", "User")
+[Environment]::SetEnvironmentVariable("SDD_INFRA_DIR", "C:\SDD_INFRA\impl-sdd-openwebui-cline", "User")
 ```
 
 > **Note:** Restart your terminal and VS Code after setting these variables so they are loaded into your session.
@@ -26,27 +26,27 @@ Add these helper functions to your PowerShell profile (`notepad $PROFILE`) to sc
 ```powershell
 function sdd-new {
     param(
-        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$NAME,
         [Parameter(Mandatory = $true)][ValidateSet("csharp", "rust", "java", "nodejs", "python", "expo-frontend")][string]$Stack,
         [ValidateSet("hexagonal", "clean", "vsa", "fcis")][string]$Architecture = "hexagonal",
         [switch]$Open
     )
     if ($PSBoundParameters.ContainsKey("Architecture")) {
-        & "$env:SDD_INFRA_DIR\new-service.ps1" -Name $Name -Stack $Stack -Architecture $Architecture -OpenVSCode:$Open
+        & "$env:SDD_INFRA_DIR\new-service.ps1" -Name $NAME -Stack $Stack -Architecture $Architecture -OpenVSCode:$Open
     } else {
-        & "$env:SDD_INFRA_DIR\new-service.ps1" -Name $Name -Stack $Stack -OpenVSCode:$Open
+        & "$env:SDD_INFRA_DIR\new-service.ps1" -Name $NAME -Stack $Stack -OpenVSCode:$Open
     }
 }
 
 function sdd-merge {
     param(
-        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$NAME,
         [Parameter(Mandatory = $true)][string]$Sources,
         [Parameter(Mandatory = $true)][ValidateSet("modular-monolith", "tauri-app")][string]$Mode,
         [ValidateSet("csharp", "rust", "java", "nodejs", "python")][string]$TargetStack = "rust",
         [switch]$Open
     )
-    & "$env:SDD_INFRA_DIR\merge-services.ps1" -Name $Name -Sources $Sources -Mode $Mode -TargetStack $TargetStack -OpenVSCode:$Open
+    & "$env:SDD_INFRA_DIR\merge-services.ps1" -Name $NAME -Sources $Sources -Mode $Mode -TargetStack $TargetStack -OpenVSCode:$Open
 }
 ```
 
@@ -57,8 +57,8 @@ Append the variables and helper functions to `~/.bashrc` (or `~/.zshrc`) and gra
 cat <<'EOF' >> ~/.bashrc
 
 # SDD Local AI Workflow Paths
-export SDD_PROJECTS_DIR="/mnt/c/Projetos/SDD-projects"
-export SDD_INFRA_DIR="/mnt/c/Projetos/Infraestrutura-geral/impl-sdd-openwebui-cline"
+export SDD_PROJECTS_DIR="/mnt/c/SDD-projects"
+export SDD_INFRA_DIR="/mnt/c/impl-sdd-openwebui-cline"
 
 sdd-new() {
     "$SDD_INFRA_DIR/new-service.sh" "$@"
@@ -178,7 +178,7 @@ Run the diagnostic script to validate environment variables, installed CLIs (`gi
 ```
 
 ### C. Open Terminal Container Volume (`sdd-infra/compose.yaml`)
-The `open-terminal` service in `sdd-infra/compose.yaml` mounts `${SDD_PROJECTS_DIR:-/mnt/c/Projetos/SDD-projects}` to `/workspace` so Open WebUI can read and write contracts and specs directly on disk without copy-pasting:
+The `open-terminal` service in `sdd-infra/compose.yaml` mounts `${SDD_PROJECTS_DIR:-/mnt/c/SDD-projects}` to `/workspace` so Open WebUI can read and write contracts and specs directly on disk without copy-pasting:
 
 ```yaml
 services:
@@ -189,7 +189,7 @@ services:
       - "8001:8000"
     volumes:
       - open-terminal:/home/user
-      - ${SDD_PROJECTS_DIR:-/mnt/c/Projetos/SDD-projects}:/workspace:z
+      - ${SDD_PROJECTS_DIR:-/mnt/c/SDD-projects}:/workspace:z
 ```
 
 ### D. Open WebUI Model Preset (Full-Stack & Consolidation Architect)
