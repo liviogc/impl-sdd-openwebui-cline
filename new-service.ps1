@@ -9,7 +9,7 @@ param(
     [ValidateSet("hexagonal", "clean", "vsa", "fcis")]
     [string]$Architecture = "hexagonal",
 
-    [string]$BasePath = $(if ($env:SDD_PROJECTS_DIR) { $env:SDD_PROJECTS_DIR } else { Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) "SDD-projects" }),
+    [string]$BasePath = $(if ($env:SDD_PROJECTS_DIR) { $env:SDD_PROJECTS_DIR } else { "C:\Projetos\SDD-projects" }),
 
     [switch]$OpenVSCode
 )
@@ -31,10 +31,10 @@ if (Test-Path $ServicePath) {
     Write-Error "The project directory '$ServicePath' already exists. Choose a different name."
 }
 
-# Ensure shared contracts, templates, and base compose.yaml exist on first run
+# Ensure shared contracts, templates, and infra helper scripts exist on first run
 $ContractsPath = Join-Path $BasePath "_shared-contracts"
 if (-not (Test-Path $ContractsPath)) {
-    Write-Host "Initializing shared contracts, templates, and infrastructure at $ContractsPath..." -ForegroundColor Cyan
+    Write-Host "Initializing shared contracts, templates, and infrastructure helpers at $ContractsPath..." -ForegroundColor Cyan
     New-Item -ItemType Directory -Force -Path "$ContractsPath\openapi" | Out-Null
     New-Item -ItemType Directory -Force -Path "$ContractsPath\asyncapi" | Out-Null
 
@@ -403,34 +403,71 @@ components:
 "@ | Set-Content -Path $AsyncApiDest -Encoding UTF8
     }
 
+    # 1. Template .env apontando para a infraestrutura sdd-infra em execução
     @"
-services:
-  postgres:
-    image: postgres:17-alpine
-    container_name: sdd-postgres
-    environment:
-      POSTGRES_USER: dev
-      POSTGRES_PASSWORD: dev
-      POSTGRES_DB: app_db
-    ports:
-      - "5432:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
+# Infraestrutura SDD compartilhada (gerenciada pelo compose.yaml principal em sdd-infra)
+# Suba a infra com: podman compose --env-file .env -f compose.yaml up -d
 
-  nats:
-    image: nats:2.10-alpine
-    container_name: sdd-nats
-    command: ["--jetstream", "--http_port", "8222"]
-    ports:
-      - "4222:4222"
-      - "8222:8222"
+# PostgreSQL 17 + pgvector (sdd-postgres)
+POSTGRES_HOST=127.0.0.1
+POSTGRES_PORT=5432
+POSTGRES_DB=sdd_db
+POSTGRES_USER=sdd_user
+POSTGRES_PASSWORD=change-me
 
-volumes:
-  pgdata:
-"@ | Set-Content -Path "$ContractsPath\compose.yaml" -Encoding UTF8
+# NATS JetStream (sdd-nats)
+NATS_URL=nats://127.0.0.1:4222
+NATS_MONITOR_URL=http://127.0.0.1:8222
+
+# Keycloak OIDC (sdd-keycloak)
+KEYCLOAK_ISSUER_URL=http://localhost:8090/realms/sdd
+KEYCLOAK_CLIENT_ID=sdd-services
+
+# OpenTelemetry Collector (sdd-otel-collector -> Jaeger/Loki/Prometheus)
+OTEL_EXPORTER_OTLP_GRPC_ENDPOINT=http://127.0.0.1:4317
+OTEL_EXPORTER_OTLP_HTTP_ENDPOINT=http://127.0.0.1:4318
+
+# Gateway de IA Local (sdd-litellm)
+OPENAI_BASE_URL=http://localhost:4000/v1
+"@ | Set-Content -Path "$ContractsPath\.env.example" -Encoding UTF8
+
+    # 2. Script utilitário para criar bancos isolados no sdd-postgres sem duplicar containers
+    @"
+param(
+    [Parameter(Mandatory = `$true)]
+    [string]`$DbName,
+    [string]`$PgUser = "postgres",
+    [switch]`$EnableVector
+)
+
+`$CleanDb = (`$DbName -replace '[^a-zA-Z0-9_]', '_').ToLower()
+
+if (-not (Get-Command podman -ErrorAction SilentlyContinue)) {
+    Write-Error "Podman não encontrado no PATH."
+}
+
+`$Running = podman ps --filter "name=^sdd-postgres$" --format "{{.Names}}"
+if (`$Running -ne "sdd-postgres") {
+    Write-Error "Container 'sdd-postgres' não está em execução. Inicie a infra principal primeiro."
+}
+
+`$Exists = podman exec sdd-postgres psql -U `$PgUser -tAc "SELECT 1 FROM pg_database WHERE datname='`$CleanDb';"
+if (`$Exists -ne "1") {
+    Write-Host "Criando banco '`$CleanDb' em sdd-postgres..." -ForegroundColor Cyan
+    podman exec sdd-postgres psql -U `$PgUser -c "CREATE DATABASE `"`$CleanDb`";" | Out-Null
+} else {
+    Write-Host "Banco '`$CleanDb' já existe em sdd-postgres." -ForegroundColor DarkGray
+}
+
+if (`$EnableVector) {
+    podman exec sdd-postgres psql -U `$PgUser -d `$CleanDb -c "CREATE EXTENSION IF NOT EXISTS vector;" | Out-Null
+    Write-Host "Extensão 'vector' habilitada em '`$CleanDb'." -ForegroundColor Green
+}
+"@ | Set-Content -Path "$ContractsPath\create-db.ps1" -Encoding UTF8
 }
 
 Write-Host "Scaffolding '$Name' [Stack: $Stack | Architecture: $Architecture] at $ServicePath..." -ForegroundColor Cyan
+New-Item -ItemType Directory -Force -Path $ServicePath | Out-Null
 
 # Helper: Get Architecture Rules section for .clinerules
 function Get-ArchitectureRules {
@@ -853,7 +890,6 @@ coverage/
 }
 "@ | Set-Content -Path "$ServicePath\tsconfig.json" -Encoding UTF8
 
-        # NativeWind v4 + Tailwind CSS starter configuration
         @"
 /** @type {import('tailwindcss').Config} */
 module.exports = {
@@ -907,7 +943,6 @@ import { defineConfig } from 'orval';
 export default defineConfig({
   sharedApi: {
     input: {
-      // Point to specific OpenAPI contract files in ../_shared-contracts/openapi/
       target: '../_shared-contracts/openapi/openapi-template-v1.yaml',
     },
     output: {
@@ -962,15 +997,24 @@ export default function HomeScreen() {
     }
 }
 
-# Write .clinerules combining Architecture + Language + Open WebUI -> Cline workflow
+# Write .clinerules combining Architecture + Language + Infra + Open WebUI -> Cline workflow
 @"
 # Cline Rules - $Name ($Stack | $Architecture)
 
 $ArchRules
 
+## Shared SDD Infrastructure (Host / Podman Ports)
+- **Do NOT create local Docker/Podman compose files** for Postgres, NATS, Keycloak, or Observability; connect directly to the running `sdd-infra` stack:
+  - **PostgreSQL 17 (`pgvector`):** `127.0.0.1:5432`
+  - **NATS JetStream:** `nats://127.0.0.1:4222` (Monitor: `http://127.0.0.1:8222`)
+  - **Keycloak OIDC (Realm `sdd`):** `http://localhost:8090/realms/sdd`
+  - **OpenTelemetry Collector:** gRPC `http://127.0.0.1:4317` / HTTP `http://127.0.0.1:4318` (traces in Jaeger `:16686`, logs in Loki `:3100`)
+  - **LiteLLM OpenAI Proxy:** `http://localhost:4000/v1`
+
 ## Coding & Verification Standards
 $LangStandards
 - **Microservices Contracts:** When implementing external endpoints, events, or API clients, read ONLY the specific target file in `../_shared-contracts/openapi/` or `../_shared-contracts/asyncapi/`.
+- **Telemetry & Correlation:** Propagate `X-Correlation-Id` across HTTP headers and NATS message headers (`correlation-id`) and export OTel traces to `127.0.0.1:4317` (or `:4318`).
 
 ## Workflow (Open WebUI Spec -> Cline Execution)
 - Specifications (`proposal.md` and `tasks.md`) are authored externally in Open WebUI. Treat `openspec/changes/<active-feature>/` as the authoritative source of truth.
@@ -979,6 +1023,32 @@ $LangStandards
 - Run `$TestCmd` after implementation and fix all errors before finishing.
 - Keep responses concise.
 "@ | Set-Content -Path "$ServicePath\.clinerules" -Encoding UTF8
+
+# Provisionar banco de dados isolado e .env.example do serviço
+$DbSlug = ($Name -replace '[^a-zA-Z0-9_]', '_').ToLower()
+if ($Stack -ne "expo-frontend") {
+    @"
+OTEL_SERVICE_NAME=$Name
+POSTGRES_HOST=127.0.0.1
+POSTGRES_PORT=5432
+POSTGRES_DB=$DbSlug
+POSTGRES_USER=sdd_user
+POSTGRES_PASSWORD=change-me
+NATS_URL=nats://127.0.0.1:4222
+KEYCLOAK_ISSUER_URL=http://localhost:8090/realms/sdd
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317
+"@ | Set-Content -Path "$ServicePath\.env.example" -Encoding UTF8
+
+    $PgUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { "postgres" }
+    if (Get-Command podman -ErrorAction SilentlyContinue) {
+        $PgRunning = podman ps --filter "name=^sdd-postgres$" --format "{{.Names}}" 2>$null
+        if ($PgRunning -eq "sdd-postgres") {
+            & "$ContractsPath\create-db.ps1" -DbName $DbSlug -PgUser $PgUser
+        } else {
+            Write-Warning "Container 'sdd-postgres' parado. Execute '$ContractsPath\create-db.ps1 -DbName $DbSlug' quando subir a infra."
+        }
+    }
+}
 
 # Initialize Git and OpenSpec inside the newly created project directory
 Push-Location $ServicePath
@@ -1005,6 +1075,8 @@ try {
 - Architecture: $Architecture
 - Test Command: $TestCmd
 - Shared Contracts Path: ../_shared-contracts/
+- Workspace Mount (Open Terminal): /workspace/$Name
+- Infrastructure Endpoints: Postgres (`127.0.0.1:5432` / DB: `$DbSlug`), NATS (`127.0.0.1:4222`), Keycloak (`http://localhost:8090/realms/sdd`), OTel (`127.0.0.1:4317`)
 - Spec Authoring: Open WebUI + Open Terminal
 - Implementation Agent: VS Code + Cline
 "@ | Set-Content -Path "$ServicePath\openspec\project.md" -Encoding UTF8

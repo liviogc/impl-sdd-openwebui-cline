@@ -1,107 +1,50 @@
-#!/usr/bin/env bash
-set -euo pipefail
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$Name,
 
-NAME=""
-MODE=""
-TARGET_STACK="rust"
-SOURCES=()
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEFAULT_BASE="$(dirname "$(dirname "$SCRIPT_DIR")")/SDD-projects"
-BASE_PATH="${SDD_PROJECTS_DIR:-$DEFAULT_BASE}"
-OPEN_VSCODE=false
+    [Parameter(Mandatory = $true)]
+    [string[]]$Sources,
 
-usage() {
-    cat <<EOF
-Usage: $(basename "$0") --name <monolith-name> --mode <modular-monolith|tauri-app> --sources <proj1,proj2,...> [options]
+    [Parameter(Mandatory = $true)]
+    [ValidateSet("modular-monolith", "tauri-app")]
+    [string]$Mode,
 
-Required:
-  -n, --name <name>             Target consolidated project name (e.g., app-standalone)
-  -m, --mode <mode>             modular-monolith | tauri-app
-  -s, --sources <p1,p2,...>     Comma-separated list of source project folders inside \$SDD_PROJECTS_DIR
+    [ValidateSet("csharp", "rust", "java", "nodejs", "python")]
+    [string]$TargetStack = "rust",
 
-Optional:
-  -t, --target-stack <stack>    csharp | rust | java | nodejs | python (default: rust; forced to rust for tauri-app)
-  -b, --base-path <path>        Root directory for projects (default: \$SDD_PROJECTS_DIR)
-  -o, --open                    Open target project in VS Code
-  -h, --help                    Show this help message
-EOF
-    exit 1
+    [string]$BasePath = $(if ($env:SDD_PROJECTS_DIR) { $env:SDD_PROJECTS_DIR } else { "C:\Projetos\SDD-projects" }),
+
+    [switch]$OpenVSCode
+)
+
+$ErrorActionPreference = "Stop"
+
+if ($Mode -eq "tauri-app") {
+    $TargetStack = "rust"
 }
 
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -n|--name)
-            NAME="$2"
-            shift 2
-            ;;
-        -m|--mode)
-            MODE="$2"
-            shift 2
-            ;;
-        -s|--sources)
-            IFS=',' read -r -a SOURCES <<< "$2"
-            shift 2
-            ;;
-        -t|--target-stack)
-            TARGET_STACK="$2"
-            shift 2
-            ;;
-        -b|--base-path)
-            BASE_PATH="$2"
-            shift 2
-            ;;
-        -o|--open)
-            OPEN_VSCODE=true
-            shift
-            ;;
-        -h|--help)
-            usage
-            ;;
-        *)
-            echo "Unknown option: $1" >&2
-            usage
-            ;;
-    esac
-done
+$TargetPath = Join-Path $BasePath $Name
+$ContractsPath = Join-Path $BasePath "_shared-contracts"
 
-if [[ -z "$NAME" || -z "$MODE" || ${#SOURCES[@]} -eq 0 ]]; then
-    echo "Error: --name, --mode, and --sources are required." >&2
-    usage
-fi
+Write-Host "Using Projects Root : $BasePath" -ForegroundColor DarkGray
+Write-Host "Target Monolith     : $TargetPath [Mode: $Mode | Stack: $TargetStack]" -ForegroundColor Cyan
 
-case "$MODE" in
-    modular-monolith|tauri-app) ;;
-    *)
-        echo "Error: Invalid mode '$MODE'. Allowed: modular-monolith, tauri-app" >&2
-        exit 1
-        ;;
-esac
+if (Test-Path $TargetPath) {
+    Write-Error "Target directory '$TargetPath' already exists. Choose a different name."
+}
 
-if [[ "$MODE" == "tauri-app" ]]; then
-    TARGET_STACK="rust"
-fi
+# Validate all source projects exist
+foreach ($src in $Sources) {
+    $srcPath = Join-Path $BasePath $src
+    if (-not (Test-Path $srcPath)) {
+        Write-Error "Source project '$src' not found at '$srcPath'."
+    }
+}
 
-TARGET_PATH="$BASE_PATH/$NAME"
-CONTRACTS_PATH="$BASE_PATH/_shared-contracts"
+New-Item -ItemType Directory -Force -Path $TargetPath | Out-Null
 
-echo -e "\033[90mUsing Projects Root : $BASE_PATH\033[0m"
-echo -e "\033[36mTarget Monolith     : $TARGET_PATH [Mode: $MODE | Stack: $TARGET_STACK]\033[0m"
-
-if [[ -e "$TARGET_PATH" ]]; then
-    echo "Error: Target directory '$TARGET_PATH' already exists." >&2
-    exit 1
-fi
-
-for src in "${SOURCES[@]}"; do
-    if [[ ! -d "$BASE_PATH/$src" ]]; then
-        echo "Error: Source project '$src' not found at '$BASE_PATH/$src'." >&2
-        exit 1
-    fi
-done
-
-mkdir -p "$TARGET_PATH"
-
-cat <<'EOF' > "$TARGET_PATH/.clineignore"
+# Common .clineignore
+@"
 bin/
 obj/
 target/
@@ -122,30 +65,52 @@ __pycache__/
 .vs/
 .idea/
 *.lock
-EOF
+"@ | Set-Content -Path "$TargetPath\.clineignore" -Encoding UTF8
 
-TEST_CMD=""
+# Common .gitignore
+@"
+bin/
+obj/
+target/
+node_modules/
+dist/
+build/
+.expo/
+android/
+ios/
+web-build/
+src-tauri/target/
+src-tauri/gen/
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.env
+"@ | Set-Content -Path "$TargetPath\.gitignore" -Encoding UTF8
 
-if [[ "$MODE" == "modular-monolith" ]]; then
-    mkdir -p "$TARGET_PATH/src/shared/event_bus" "$TARGET_PATH/src/shared/persistence" "$TARGET_PATH/tests/integration"
-    for src in "${SOURCES[@]}"; do
-        mod_slug="$(echo "$src" | tr '-' '_' | tr '[:upper:]' '[:lower:]')"
-        mkdir -p "$TARGET_PATH/src/modules/$mod_slug"
-    done
+$DbSlug = ($Name -replace '[^a-zA-Z0-9_]', '_').ToLower()
 
-    case "$TARGET_STACK" in
-        csharp) TEST_CMD="dotnet test" ;;
-        rust)   TEST_CMD="cargo test" ;;
-        java)   TEST_CMD="mvn test" ;;
-        nodejs) TEST_CMD="npm test" ;;
-        python) TEST_CMD="pytest" ;;
-    esac
+if ($Mode -eq "modular-monolith") {
+    New-Item -ItemType Directory -Force -Path "$TargetPath\src\shared\event_bus", "$TargetPath\src\shared\persistence" | Out-Null
+    foreach ($src in $Sources) {
+        $modSlug = ($src -replace '-', '_').ToLower()
+        New-Item -ItemType Directory -Force -Path "$TargetPath\src\modules\$modSlug" | Out-Null
+    }
+    New-Item -ItemType Directory -Force -Path "$TargetPath\tests\integration" | Out-Null
 
-    if [[ "$TARGET_STACK" == "rust" ]]; then
-        CRATE_NAME="$(echo "$NAME" | tr '-' '_' | tr '[:upper:]' '[:lower:]')"
-        cat <<EOF > "$TARGET_PATH/Cargo.toml"
+    $TestCmd = switch ($TargetStack) {
+        "csharp" { "dotnet test" }
+        "rust"   { "cargo test" }
+        "java"   { "mvn test" }
+        "nodejs" { "npm test" }
+        "python" { "pytest" }
+    }
+
+    if ($TargetStack -eq "rust") {
+        $CrateName = ($Name -replace '-', '_').ToLower()
+        @"
 [package]
-name = "$CRATE_NAME"
+name = "$CrateName"
 version = "0.1.0"
 edition = "2021"
 
@@ -156,52 +121,78 @@ serde_json = "1"
 thiserror = "2"
 anyhow = "1"
 async-trait = "0.1"
-EOF
+"@ | Set-Content -Path "$TargetPath\Cargo.toml" -Encoding UTF8
 
-        MOD_DECLS=""
-        for src in "${SOURCES[@]}"; do
-            mod_slug="$(echo "$src" | tr '-' '_' | tr '[:upper:]' '[:lower:]')"
-            MOD_DECLS+="    pub mod ${mod_slug};"$'\n'
-        done
-
-        cat <<EOF > "$TARGET_PATH/src/main.rs"
+        $modDecls = ($Sources | ForEach-Object { "    pub mod $(($_ -replace '-', '_').ToLower());" }) -join "`n"
+        @"
 pub mod shared;
 pub mod modules {
-$MOD_DECLS}
+$modDecls
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    println!("Modular Monolith '$NAME' initialized");
+    println!("Modular Monolith '$Name' initialized");
     Ok(())
 }
-EOF
-        : > "$TARGET_PATH/src/shared/mod.rs"
-    fi
+"@ | Set-Content -Path "$TargetPath\src\main.rs" -Encoding UTF8
+        "" | Set-Content -Path "$TargetPath\src\shared\mod.rs" -Encoding UTF8
+    }
 
-    cat <<EOF > "$TARGET_PATH/.clinerules"
-# Cline Rules - $NAME (Modular Monolith | $TARGET_STACK)
+    # .env.example and isolated database provisioning in sdd-postgres
+    @"
+OTEL_SERVICE_NAME=$Name
+POSTGRES_HOST=127.0.0.1
+POSTGRES_PORT=5432
+POSTGRES_DB=$DbSlug
+POSTGRES_USER=sdd_user
+POSTGRES_PASSWORD=change-me
+NATS_URL=nats://127.0.0.1:4222
+KEYCLOAK_ISSUER_URL=http://localhost:8090/realms/sdd
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317
+"@ | Set-Content -Path "$TargetPath\.env.example" -Encoding UTF8
+
+    $PgUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { "postgres" }
+    if ((Test-Path "$ContractsPath\create-db.ps1") -and (Get-Command podman -ErrorAction SilentlyContinue)) {
+        $PgRunning = podman ps --filter "name=^sdd-postgres$" --format "{{.Names}}" 2>$null
+        if ($PgRunning -eq "sdd-postgres") {
+            & "$ContractsPath\create-db.ps1" -DbName $DbSlug -PgUser $PgUser
+        } else {
+            Write-Warning "Container 'sdd-postgres' parado. Execute '$ContractsPath\create-db.ps1 -DbName $DbSlug' quando subir a infra."
+        }
+    }
+
+    @"
+# Cline Rules - $Name (Modular Monolith | $TargetStack)
 
 ## Architecture Boundaries (Modular Monolith)
-- **src/modules/<module-name>/:** Each former microservice lives as an isolated domain module (\`domain\`, \`application/ports\`, \`application/usecases\`, \`adapters\`).
-- **Strict Module Encapsulation:** Modules MUST NOT access another module's internal entities or database tables directly. Cross-module calls go ONLY through public \`ports/in\` interfaces or \`src/shared/event_bus/\`.
-- **In-Process Replacement:** Replace HTTP clients and external NATS pub/sub from \`../_shared-contracts/\` with direct in-memory trait calls and \`InMemoryEventBus\` inside \`src/shared/\`.
+- **src/modules/<module-name>/:** Each former microservice lives as an isolated domain module (`domain`, `application/ports`, `application/usecases`, `adapters`).
+- **Strict Module Encapsulation:** Modules MUST NOT access another module's internal entities or database tables directly. Cross-module calls go ONLY through public `ports/in` interfaces or `src/shared/event_bus/`.
+- **In-Process Replacement:** Replace HTTP clients and external NATS pub/sub from `../_shared-contracts/` with direct in-memory trait calls and `InMemoryEventBus` inside `src/shared/`.
+
+## Shared SDD Infrastructure (Host / Podman Ports)
+- **Do NOT create local Docker/Podman compose files**; connect directly to the running `sdd-infra` stack:
+  - **PostgreSQL 17 (`pgvector`):** `127.0.0.1:5432` (Database: `$DbSlug`)
+  - **NATS JetStream:** `nats://127.0.0.1:4222` (for external domain events)
+  - **Keycloak OIDC (Realm `sdd`):** `http://localhost:8090/realms/sdd`
+  - **OpenTelemetry Collector:** gRPC `http://127.0.0.1:4317` / HTTP `http://127.0.0.1:4318`
 
 ## Workflow (Consolidation Spec -> Cline Execution)
-- Read \`openspec/changes/merge-initial/\` (\`proposal.md\`, \`tasks.md\`, and \`source-manifest.md\`) before coding.
-- When porting code from a source service, read ONLY the specific source folder \`../<source-service>/src/\` for the module currently being migrated. Do NOT load all source services simultaneously.
-- Run \`$TEST_CMD\` after completing each module and fix all errors before moving to the next.
+- Read `openspec/changes/merge-initial/` (`proposal.md`, `tasks.md`, and `source-manifest.md`) before coding.
+- When porting code from a source service, read ONLY the specific source folder `../<source-service>/src/` for the module currently being migrated. Do NOT load all source services simultaneously.
+- Run `$TestCmd` after completing each module and fix all errors before moving to the next.
 - Keep responses concise.
-EOF
+"@ | Set-Content -Path "$TargetPath\.clinerules" -Encoding UTF8
+}
+elseif ($Mode -eq "tauri-app") {
+    $TestCmd = "npm run typecheck && cargo test --manifest-path src-tauri/Cargo.toml"
+    New-Item -ItemType Directory -Force -Path "$TargetPath\src\app", "$TargetPath\src\features", "$TargetPath\src\shared\ipc" | Out-Null
+    New-Item -ItemType Directory -Force -Path "$TargetPath\src-tauri\src\commands", "$TargetPath\src-tauri\src\modules", "$TargetPath\src-tauri\src\shared\sqlite" | Out-Null
 
-elif [[ "$MODE" == "tauri-app" ]]; then
-    TEST_CMD="npm run typecheck && cargo test --manifest-path src-tauri/Cargo.toml"
-    mkdir -p "$TARGET_PATH/src/app" "$TARGET_PATH/src/features" "$TARGET_PATH/src/shared/ipc"
-    mkdir -p "$TARGET_PATH/src-tauri/src/commands" "$TARGET_PATH/src-tauri/src/modules" "$TARGET_PATH/src-tauri/src/shared/sqlite"
-
-    PKG_SLUG="$(echo "$NAME" | tr '[:upper:]' '[:lower:]')"
-    cat <<EOF > "$TARGET_PATH/package.json"
+    $PkgSlug = $Name.ToLower()
+    @"
 {
-  "name": "$PKG_SLUG",
+  "name": "$PkgSlug",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -228,17 +219,17 @@ elif [[ "$MODE" == "tauri-app" ]]; then
     "vite": "^6.0.0"
   }
 }
-EOF
+"@ | Set-Content -Path "$TargetPath\package.json" -Encoding UTF8
 
-    CRATE_NAME="$(echo "$NAME" | tr '-' '_' | tr '[:upper:]' '[:lower:]')"
-    cat <<EOF > "$TARGET_PATH/src-tauri/Cargo.toml"
+    $CrateName = ($Name -replace '-', '_').ToLower()
+    @"
 [package]
-name = "$CRATE_NAME"
+name = "$CrateName"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "${CRATE_NAME}_lib"
+name = "${CrateName}_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
@@ -249,9 +240,9 @@ tokio = { version = "1", features = ["full"] }
 thiserror = "2"
 anyhow = "1"
 async-trait = "0.1"
-EOF
+"@ | Set-Content -Path "$TargetPath\src-tauri\Cargo.toml" -Encoding UTF8
 
-    cat <<'EOF' > "$TARGET_PATH/src-tauri/src/lib.rs"
+    @"
 pub mod commands;
 pub mod modules;
 pub mod shared;
@@ -262,117 +253,123 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
-EOF
+"@ | Set-Content -Path "$TargetPath\src-tauri\src\lib.rs" -Encoding UTF8
 
-    cat <<EOF > "$TARGET_PATH/.clinerules"
-# Cline Rules - $NAME (Tauri v2 Standalone App: Windows / Linux / Android)
+    @"
+# Cline Rules - $Name (Tauri v2 Standalone App: Windows / Linux / Android)
 
 ## Architecture Boundaries (Frontend UI + Embedded Rust Core)
-- **src/ (Frontend TypeScript/React):** UI screens (\`src/features/\`), routing (\`src/app/\`), and typed Tauri IPC wrappers (\`src/shared/ipc/\`).
-- **src-tauri/src/commands/:** Thin \`#[tauri::command]\` IPC handlers replacing REST endpoints from \`../_shared-contracts/openapi/\`.
-- **src-tauri/src/modules/:** Embedded business logic ported from source backend services (\`domain\`, \`application\`, \`adapters\`).
+- **src/ (Frontend TypeScript/React):** UI screens (`src/features/`), routing (`src/app/`), and typed Tauri IPC wrappers (`src/shared/ipc/`).
+- **src-tauri/src/commands/:** Thin `#[tauri::command]` IPC handlers replacing REST endpoints from `../_shared-contracts/openapi/`.
+- **src-tauri/src/modules/:** Embedded business logic ported from source backend services (`domain`, `application`, `adapters`).
 - **src-tauri/src/shared/sqlite/:** Embedded SQLite persistence replacing external Postgres/NATS dependencies for offline-first execution on Windows, Linux, and Android.
 
 ## Coding & Verification Standards
-- NEVER use \`.unwrap()\` or \`.expect()\` in \`src-tauri/src/\` production code; map domain errors to serializable IPC error payloads.
-- Replace HTTP \`fetch\` / Orval hooks from the source frontend with typed \`invoke<T>(...)\` wrappers inside \`src/shared/ipc/\`.
+- NEVER use `.unwrap()` or `.expect()` in `src-tauri/src/` production code; map domain errors to serializable IPC error payloads.
+- Replace HTTP `fetch` / Orval hooks from the source frontend with typed `invoke<T>(...)` wrappers inside `src/shared/ipc/`.
 
 ## Workflow (Consolidation Spec -> Cline Execution)
-- Read \`openspec/changes/merge-initial/\` (\`proposal.md\`, \`tasks.md\`, and \`source-manifest.md\`) before coding.
-- Migrate one source project at a time by reading ONLY the specific files needed from \`../<source-project>/\`.
-- Run \`$TEST_CMD\` after implementation and fix all TypeScript and Rust compiler/test errors before finishing.
+- Read `openspec/changes/merge-initial/` (`proposal.md`, `tasks.md`, and `source-manifest.md`) before coding.
+- Migrate one source project at a time by reading ONLY the specific files needed from `../<source-project>/`.
+- Run `$TestCmd` after implementation and fix all TypeScript and Rust compiler/test errors before finishing.
 - Keep responses concise.
-EOF
-fi
+"@ | Set-Content -Path "$TargetPath\.clinerules" -Encoding UTF8
+}
 
 # Collect specs and contracts from source projects into openspec/changes/merge-initial/
-MERGE_CHANGE_DIR="$TARGET_PATH/openspec/changes/merge-initial"
-mkdir -p "$MERGE_CHANGE_DIR/imported-specs" "$MERGE_CHANGE_DIR/imported-contracts"
+$MergeChangeDir = "$TargetPath\openspec\changes\merge-initial"
+New-Item -ItemType Directory -Force -Path "$MergeChangeDir\imported-specs", "$MergeChangeDir\imported-contracts" | Out-Null
 
-SOURCES_JOINED="$(IFS=', '; echo "${SOURCES[*]}")"
-MANIFEST_FILE="$MERGE_CHANGE_DIR/source-manifest.md"
-
-cat <<EOF > "$MANIFEST_FILE"
-# Consolidation Source Manifest
-
-- **Target Project:** $NAME
-- **Consolidation Mode:** $MODE
-- **Target Stack:** $TARGET_STACK
-- **Source Projects:** $SOURCES_JOINED
-
-## Imported Specifications & Source Paths
-EOF
-
-for src in "${SOURCES[@]}"; do
-    src_path="$BASE_PATH/$src"
-    echo "- **$src** (\`../$src/\`)" >> "$MANIFEST_FILE"
-
-    if [[ -f "$src_path/openspec/project.md" ]]; then
-        cp -f "$src_path/openspec/project.md" "$MERGE_CHANGE_DIR/imported-specs/${src}-project.md"
-        echo "  - Copied \`openspec/project.md\` -> \`imported-specs/${src}-project.md\`" >> "$MANIFEST_FILE"
-    fi
-
-    if [[ -d "$src_path/openspec/specs" ]]; then
-        for spec_file in "$src_path/openspec/specs"/*.md; do
-            if [[ -f "$spec_file" ]]; then
-                base_spec="$(basename "$spec_file")"
-                cp -f "$spec_file" "$MERGE_CHANGE_DIR/imported-specs/${src}-${base_spec}"
-                echo "  - Copied \`openspec/specs/${base_spec}\` -> \`imported-specs/${src}-${base_spec}\`" >> "$MANIFEST_FILE"
-            fi
-        done
-    fi
-done
-
-if [[ -d "$CONTRACTS_PATH/openapi" ]]; then
-    for contract in "$CONTRACTS_PATH/openapi"/*.yaml; do
-        if [[ -f "$contract" && "$(basename "$contract")" != *-template-* ]]; then
-            base_c="$(basename "$contract")"
-            cp -f "$contract" "$MERGE_CHANGE_DIR/imported-contracts/openapi-${base_c}"
-            echo "- Contract: \`imported-contracts/openapi-${base_c}\`" >> "$MANIFEST_FILE"
-        fi
-    done
-fi
-
-if [[ -d "$CONTRACTS_PATH/asyncapi" ]]; then
-    for contract in "$CONTRACTS_PATH/asyncapi"/*.yaml; do
-        if [[ -f "$contract" && "$(basename "$contract")" != *-template-* ]]; then
-            base_c="$(basename "$contract")"
-            cp -f "$contract" "$MERGE_CHANGE_DIR/imported-contracts/asyncapi-${base_c}"
-            echo "- Contract: \`imported-contracts/asyncapi-${base_c}\`" >> "$MANIFEST_FILE"
-        fi
-    done
-fi
-
-# Initialize Git and OpenSpec
-(
-    cd "$TARGET_PATH"
-    if command -v git >/dev/null 2>&1; then
-        git init -q
-    fi
-    if command -v openspec >/dev/null 2>&1; then
-        openspec init --tools cline
-    else
-        mkdir -p "$TARGET_PATH/openspec/specs"
-    fi
-
-    cat <<EOF > "$TARGET_PATH/openspec/project.md"
-# $NAME ($MODE | $TARGET_STACK)
-- Mode: $MODE
-- Consolidated From: $SOURCES_JOINED
-- Test Command: $TEST_CMD
-- Spec Authoring: Open WebUI + Open Terminal
-- Implementation Agent: VS Code + Cline
-EOF
-
-    if command -v git >/dev/null 2>&1; then
-        git add .
-        git commit -q -m "chore: initial $MODE scaffold consolidating $SOURCES_JOINED"
-    fi
+$ManifestLines = @(
+    "# Consolidation Source Manifest",
+    "",
+    "- **Target Project:** $Name",
+    "- **Consolidation Mode:** $Mode",
+    "- **Target Stack:** $TargetStack",
+    "- **Source Projects:** $($Sources -join ', ')",
+    "",
+    "## Imported Specifications & Source Paths"
 )
 
-echo -e "\n\033[32mConsolidation workspace '$NAME' ($MODE) created at $TARGET_PATH!\033[0m"
-echo -e "\033[33mNext step: Ask Open WebUI (with Open Terminal) to author proposal.md & tasks.md in /workspace/$NAME/openspec/changes/merge-initial/\033[0m"
+foreach ($src in $Sources) {
+    $srcPath = Join-Path $BasePath $src
+    $ManifestLines += "- **$src** (`../$src/`)"
 
-if [[ "$OPEN_VSCODE" == "true" ]] && command -v code >/dev/null 2>&1; then
-    code "$TARGET_PATH"
-fi
+    $srcProjMd = Join-Path $srcPath "openspec\project.md"
+    if (Test-Path $srcProjMd) {
+        Copy-Item -Path $srcProjMd -Destination "$MergeChangeDir\imported-specs\${src}-project.md" -Force
+        $ManifestLines += "  - Copied `openspec/project.md` -> `imported-specs/${src}-project.md`"
+    }
+
+    $srcSpecsDir = Join-Path $srcPath "openspec\specs"
+    if (Test-Path $srcSpecsDir) {
+        Get-ChildItem -Path $srcSpecsDir -Filter "*.md" -File | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination "$MergeChangeDir\imported-specs\${src}-$($_.Name)" -Force
+            $ManifestLines += "  - Copied `openspec/specs/$($_.Name)` -> `imported-specs/${src}-$($_.Name)`"
+        }
+    }
+}
+
+# Copy non-template contracts from _shared-contracts
+if (Test-Path $ContractsPath) {
+    Get-ChildItem -Path "$ContractsPath\openapi" -Filter "*.yaml" -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notlike "*-template-*" } |
+        ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination "$MergeChangeDir\imported-contracts\openapi-$($_.Name)" -Force
+            $ManifestLines += "- Contract: `imported-contracts/openapi-$($_.Name)`"
+        }
+
+    Get-ChildItem -Path "$ContractsPath\asyncapi" -Filter "*.yaml" -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notlike "*-template-*" } |
+        ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination "$MergeChangeDir\imported-contracts\asyncapi-$($_.Name)" -Force
+            $ManifestLines += "- Contract: `imported-contracts/asyncapi-$($_.Name)`"
+        }
+}
+
+$ManifestLines -join "`n" | Set-Content -Path "$MergeChangeDir\source-manifest.md" -Encoding UTF8
+
+# Initialize Git and OpenSpec
+Push-Location $TargetPath
+try {
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        git init -q
+    }
+    if (Get-Command openspec -ErrorAction SilentlyContinue) {
+        openspec init --tools cline
+    } else {
+        New-Item -ItemType Directory -Force -Path "$TargetPath\openspec\specs" | Out-Null
+    }
+
+    $InfraNote = if ($Mode -eq "modular-monolith") {
+        "- Infrastructure Endpoints: Postgres (`127.0.0.1:5432` / DB: `$DbSlug`), NATS (`127.0.0.1:4222`), Keycloak (`http://localhost:8090/realms/sdd`), OTel (`127.0.0.1:4317`)"
+    } else {
+        "- Storage & Runtime: Offline-first embedded SQLite + Tauri v2 IPC commands"
+    }
+
+    @"
+# $Name ($Mode | $TargetStack)
+- Mode: $Mode
+- Consolidated From: $($Sources -join ', ')
+- Test Command: $TestCmd
+- Workspace Mount (Open Terminal): /workspace/$Name
+$InfraNote
+- Spec Authoring: Open WebUI + Open Terminal
+- Implementation Agent: VS Code + Cline
+"@ | Set-Content -Path "$TargetPath\openspec\project.md" -Encoding UTF8
+
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        git add .
+        git commit -q -m "chore: initial $Mode scaffold consolidating $($Sources -join ', ')"
+    }
+}
+finally {
+    Pop-Location
+}
+
+Write-Host "`nConsolidation workspace '$Name' ($Mode) created at $TargetPath!" -ForegroundColor Green
+Write-Host "Next step: Ask Open WebUI (with Open Terminal) to author proposal.md & tasks.md in /workspace/$Name/openspec/changes/merge-initial/" -ForegroundColor Yellow
+
+if ($OpenVSCode) {
+    code $TargetPath
+}

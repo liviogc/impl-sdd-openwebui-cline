@@ -7,7 +7,7 @@ STACK=""
 ARCHITECTURE=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INFRA_PATH="${SDD_INFRA_DIR:-$SCRIPT_DIR}"
-DEFAULT_BASE="$(dirname "$(dirname "$SCRIPT_DIR")")/SDD-projects"
+DEFAULT_BASE="/mnt/c/Projetos/SDD-projects"
 BASE_PATH="${SDD_PROJECTS_DIR:-$DEFAULT_BASE}"
 OPEN_VSCODE=false
 
@@ -99,10 +99,10 @@ if [[ -e "$SERVICE_PATH" ]]; then
     exit 1
 fi
 
-# Ensure shared contracts, templates, and base compose.yaml exist on first run
+# Ensure shared contracts, templates, and infra helper scripts exist on first run
 CONTRACTS_PATH="$BASE_PATH/_shared-contracts"
 if [[ ! -d "$CONTRACTS_PATH" ]]; then
-    echo -e "\033[36mInitializing shared contracts, templates, and infrastructure at $CONTRACTS_PATH...\033[0m"
+    echo -e "\033[36mInitializing shared contracts, templates, and infrastructure helpers at $CONTRACTS_PATH...\033[0m"
     mkdir -p "$CONTRACTS_PATH/openapi" "$CONTRACTS_PATH/asyncapi"
 
     OPENAPI_SRC="$INFRA_PATH/openapi-template-v1.yaml"
@@ -470,31 +470,74 @@ components:
 EOF
     fi
 
-    cat <<'EOF' > "$CONTRACTS_PATH/compose.yaml"
-services:
-  postgres:
-    image: postgres:17-alpine
-    container_name: sdd-postgres
-    environment:
-      POSTGRES_USER: dev
-      POSTGRES_PASSWORD: dev
-      POSTGRES_DB: app_db
-    ports:
-      - "5432:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
+    # 1. Template .env apontando para a infraestrutura sdd-infra em execução
+    cat <<'EOF' > "$CONTRACTS_PATH/.env.example"
+# Infraestrutura SDD compartilhada (gerenciada pelo compose.yaml principal em sdd-infra)
+# Suba a infra com: podman compose --env-file .env -f compose.yaml up -d
 
-  nats:
-    image: nats:2.10-alpine
-    container_name: sdd-nats
-    command: ["--jetstream", "--http_port", "8222"]
-    ports:
-      - "4222:4222"
-      - "8222:8222"
+# PostgreSQL 17 + pgvector (sdd-postgres)
+POSTGRES_HOST=127.0.0.1
+POSTGRES_PORT=5432
+POSTGRES_DB=sdd_db
+POSTGRES_USER=sdd_user
+POSTGRES_PASSWORD=change-me
 
-volumes:
-  pgdata:
+# NATS JetStream (sdd-nats)
+NATS_URL=nats://127.0.0.1:4222
+NATS_MONITOR_URL=http://127.0.0.1:8222
+
+# Keycloak OIDC (sdd-keycloak)
+KEYCLOAK_ISSUER_URL=http://localhost:8090/realms/sdd
+KEYCLOAK_CLIENT_ID=sdd-services
+
+# OpenTelemetry Collector (sdd-otel-collector -> Jaeger/Loki/Prometheus)
+OTEL_EXPORTER_OTLP_GRPC_ENDPOINT=http://127.0.0.1:4317
+OTEL_EXPORTER_OTLP_HTTP_ENDPOINT=http://127.0.0.1:4318
+
+# Gateway de IA Local (sdd-litellm)
+OPENAI_BASE_URL=http://localhost:4000/v1
 EOF
+
+    # 2. Script utilitário para criar bancos isolados no sdd-postgres sem duplicar containers
+    cat <<'EOF' > "$CONTRACTS_PATH/create-db.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+DB_NAME="${1:-}"
+PG_USER="${POSTGRES_USER:-postgres}"
+ENABLE_VECTOR="${2:-false}"
+
+if [[ -z "$DB_NAME" ]]; then
+    echo "Uso: $0 <nome_do_banco> [--vector]" >&2
+    exit 1
+fi
+
+CLEAN_DB="$(echo "$DB_NAME" | tr -cs '[:alnum:]_' '_' | tr '[:upper:]' '[:lower:]' | sed 's/^_//;s/_$//')"
+
+if ! command -v podman >/dev/null 2>&1; then
+    echo "Erro: Podman não encontrado no PATH." >&2
+    exit 1
+fi
+
+if [[ "$(podman ps --filter "name=^sdd-postgres$" --format "{{.Names}}")" != "sdd-postgres" ]]; then
+    echo "Erro: Container 'sdd-postgres' não está em execução. Inicie a infra principal primeiro." >&2
+    exit 1
+fi
+
+EXISTS="$(podman exec sdd-postgres psql -U "$PG_USER" -tAc "SELECT 1 FROM pg_database WHERE datname='$CLEAN_DB';")"
+if [[ "$EXISTS" != "1" ]]; then
+    echo -e "\033[36mCriando banco '$CLEAN_DB' em sdd-postgres...\033[0m"
+    podman exec sdd-postgres psql -U "$PG_USER" -c "CREATE DATABASE \"$CLEAN_DB\";" >/dev/null
+else
+    echo -e "\033[90mBanco '$CLEAN_DB' já existe em sdd-postgres.\033[0m"
+fi
+
+if [[ "$ENABLE_VECTOR" == "--vector" || "$ENABLE_VECTOR" == "true" ]]; then
+    podman exec sdd-postgres psql -U "$PG_USER" -d "$CLEAN_DB" -c "CREATE EXTENSION IF NOT EXISTS vector;" >/dev/null
+    echo -e "\033[32mExtensão 'vector' habilitada em '$CLEAN_DB'.\033[0m"
+fi
+EOF
+    chmod +x "$CONTRACTS_PATH/create-db.sh"
 fi
 
 echo -e "\033[36mScaffolding '$NAME' [Stack: $STACK | Architecture: $ARCHITECTURE] at $SERVICE_PATH...\033[0m"
@@ -880,7 +923,7 @@ EOF
         cat <<EOF > "$SERVICE_PATH/app.json"
 {
   "expo": {
-    "name": "$NAME",
+    "name": "$Name",
     "slug": "$PKG_SLUG",
     "version": "1.0.0",
     "scheme": "$APP_SCHEME",
@@ -967,7 +1010,6 @@ import { defineConfig } from 'orval';
 export default defineConfig({
   sharedApi: {
     input: {
-      // Point to specific OpenAPI contract files in ../_shared-contracts/openapi/
       target: '../_shared-contracts/openapi/openapi-template-v1.yaml',
     },
     output: {
@@ -1020,15 +1062,24 @@ EOF
         ;;
 esac
 
-# Write .clinerules
+# Write .clinerules combining Architecture + Language + Infra + Open WebUI -> Cline workflow
 cat <<EOF > "$SERVICE_PATH/.clinerules"
-# Cline Rules - $Name ($STACK | $ARCHITECTURE)
+# Cline Rules - $NAME ($STACK | $ARCHITECTURE)
 
 $ARCH_RULES
 
+## Shared SDD Infrastructure (Host / Podman Ports)
+- **Do NOT create local Docker/Podman compose files** for Postgres, NATS, Keycloak, or Observability; connect directly to the running \`sdd-infra\` stack:
+  - **PostgreSQL 17 (\`pgvector\`):** \`127.0.0.1:5432\`
+  - **NATS JetStream:** \`nats://127.0.0.1:4222\` (Monitor: \`http://127.0.0.1:8222\`)
+  - **Keycloak OIDC (Realm \`sdd\`):** \`http://localhost:8090/realms/sdd\`
+  - **OpenTelemetry Collector:** gRPC \`http://127.0.0.1:4317\` / HTTP \`http://127.0.0.1:4318\` (traces in Jaeger \`:16686\`, logs in Loki \`:3100\`)
+  - **LiteLLM OpenAI Proxy:** \`http://localhost:4000/v1\`
+
 ## Coding & Verification Standards
-$LANG_STANDARDS
+$LangStandards
 - **Microservices Contracts:** When implementing external endpoints, events, or API clients, read ONLY the specific target file in \`../_shared-contracts/openapi/\` or \`../_shared-contracts/asyncapi/\`.
+- **Telemetry & Correlation:** Propagate \`X-Correlation-Id\` across HTTP headers and NATS message headers (\`correlation-id\`) and export OTel traces to \`127.0.0.1:4317\` (or \`:4318\`).
 
 ## Workflow (Open WebUI Spec -> Cline Execution)
 - Specifications (\`proposal.md\` and \`tasks.md\`) are authored externally in Open WebUI. Treat \`openspec/changes/<active-feature>/\` as the authoritative source of truth.
@@ -1037,6 +1088,28 @@ $LANG_STANDARDS
 - Run \`$TEST_CMD\` after implementation and fix all errors before finishing.
 - Keep responses concise.
 EOF
+
+# Provisionar banco de dados isolado e .env.example do serviço
+DB_SLUG="$(echo "$NAME" | tr -cs '[:alnum:]_' '_' | tr '[:upper:]' '[:lower:]' | sed 's/^_//;s/_$//')"
+if [[ "$STACK" != "expo-frontend" ]]; then
+    cat <<EOF > "$SERVICE_PATH/.env.example"
+OTEL_SERVICE_NAME=$NAME
+POSTGRES_HOST=127.0.0.1
+POSTGRES_PORT=5432
+POSTGRES_DB=$DB_SLUG
+POSTGRES_USER=sdd_user
+POSTGRES_PASSWORD=change-me
+NATS_URL=nats://127.0.0.1:4222
+KEYCLOAK_ISSUER_URL=http://localhost:8090/realms/sdd
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317
+EOF
+
+    if command -v podman >/dev/null 2>&1 && [[ "$(podman ps --filter "name=^sdd-postgres$" --format "{{.Names}}" 2>/dev/null)" == "sdd-postgres" ]]; then
+        "$CONTRACTS_PATH/create-db.sh" "$DB_SLUG"
+    else
+        echo "Warning: Container 'sdd-postgres' parado. Execute '$CONTRACTS_PATH/create-db.sh $DB_SLUG' quando subir a infra." >&2
+    fi
+fi
 
 # Initialize Git and OpenSpec inside the newly created project directory
 (
@@ -1063,6 +1136,8 @@ EOF
 - Architecture: $ARCHITECTURE
 - Test Command: $TEST_CMD
 - Shared Contracts Path: ../_shared-contracts/
+- Workspace Mount (Open Terminal): /workspace/$Name
+- Infrastructure Endpoints: Postgres (\`127.0.0.1:5432\` / DB: \`$DB_SLUG\`), NATS (\`127.0.0.1:4222\`), Keycloak (\`http://localhost:8090/realms/sdd\`), OTel (\`127.0.0.1:4317\`)
 - Spec Authoring: Open WebUI + Open Terminal
 - Implementation Agent: VS Code + Cline
 EOF

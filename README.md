@@ -1,8 +1,8 @@
 # SDD (Spec-Driven Development) Workflow: Open WebUI + Open Terminal + VS Code Cline
 
 An end-to-end local AI workflow for solo full-stack & microservices development (**C#, Rust, Java, Node.js, Python, and Expo Web + Android**) on **Windows (PowerShell)** and **Linux / WSL2 (Bash)**, supporting multiple architectural patterns (**Hexagonal, Clean, Vertical Slice, and Functional Core / Imperative Shell**) as well as **service consolidation into Modular Monoliths or Standalone Tauri v2 Apps (Windows, Linux, Android)**:
-- **Open WebUI + Open Terminal:** Authors shared contracts (`OpenAPI` / `AsyncAPI`), writes OpenSpec delta files (`proposal.md` + `tasks.md`), and generates consolidation plans directly onto the filesystem.
-- **VS Code + Cline:** Opens a single target project folder, reads the pre-authored spec, implements code according to the project's chosen architecture, and runs automated typechecks and tests.
+- **Open WebUI + Open Terminal:** Authors shared contracts (`OpenAPI` / `AsyncAPI`), writes OpenSpec delta files (`proposal.md` + `tasks.md`), and generates consolidation plans directly onto the filesystem (`/workspace`).
+- **VS Code + Cline:** Opens a single target project folder, reads the pre-authored spec, implements code according to the project's chosen architecture, connects to the shared `sdd-infra` stack, and runs automated typechecks and tests.
 
 ---
 
@@ -41,7 +41,7 @@ function sdd-new {
 function sdd-merge {
     param(
         [Parameter(Mandatory = $true)][string]$Name,
-        [Parameter(Mandatory = $true)][string[]]$Sources,
+        [Parameter(Mandatory = $true)][string]$Sources,
         [Parameter(Mandatory = $true)][ValidateSet("modular-monolith", "tauri-app")][string]$Mode,
         [ValidateSet("csharp", "rust", "java", "nodejs", "python")][string]$TargetStack = "rust",
         [switch]$Open
@@ -57,8 +57,8 @@ Append the variables and helper functions to `~/.bashrc` (or `~/.zshrc`) and gra
 cat <<'EOF' >> ~/.bashrc
 
 # SDD Local AI Workflow Paths
-export SDD_PROJECTS_DIR="$HOME/projetos/SDD-projects"
-export SDD_INFRA_DIR="$HOME/projetos/Infraestrutura-geral/impl-sdd-openwebui-cline"
+export SDD_PROJECTS_DIR="/mnt/c/Projetos/SDD-projects"
+export SDD_INFRA_DIR="/mnt/c/Projetos/Infraestrutura-geral/impl-sdd-openwebui-cline"
 
 sdd-new() {
     "$SDD_INFRA_DIR/new-service.sh" "$@"
@@ -75,7 +75,29 @@ chmod +x "$SDD_INFRA_DIR/new-service.sh" "$SDD_INFRA_DIR/merge-services.sh" "$SD
 
 ---
 
-## 2. Architecture Selection Guide (Local AI Optimization)
+## 2. Shared Infrastructure Integration (`sdd-infra`)
+
+Microservices do **not** generate or spin up duplicate `compose.yaml` files. Instead, all services connect directly to the centralized Podman stack (`sdd-infra/compose.yaml`) running on `127.0.0.1` / `localhost`:
+
+| Component | Container (`sdd-infra`) | Host Endpoint | Usage in Generated Projects |
+| :--- | :--- | :--- | :--- |
+| **PostgreSQL 17 + `pgvector`** | `sdd-postgres` | `127.0.0.1:5432` | Isolated database per microservice (`<service_name>`) auto-created by `new-service` via `create-db.ps1` / `create-db.sh` |
+| **NATS JetStream** | `sdd-nats` | `nats://127.0.0.1:4222` (Monitor `:8222`) | Async event pub/sub following `_shared-contracts/asyncapi/` |
+| **Keycloak OIDC** | `sdd-keycloak` | `http://localhost:8090/realms/sdd` | JWT / OpenID Connect authentication (`realm-sdd`) |
+| **OpenTelemetry Collector** | `sdd-otel-collector` | gRPC `http://127.0.0.1:4317` / HTTP `:4318` | Distributed tracing (`X-Correlation-Id` -> Jaeger `:16686`, Loki `:3100`) |
+| **LiteLLM Unified AI Proxy** | `sdd-litellm` | `http://localhost:4000/v1` | OpenAI-compatible gateway for Cline & Open WebUI (`muse-glimmer-1.5`, `qwen4-35b-a3b`, `ternary-bonsai-2.5-27b`) |
+
+> **Enabling `pgvector` on a specific service database:**
+> ```powershell
+> & "$env:SDD_PROJECTS_DIR\_shared-contracts\create-db.ps1" -DbName orders_service -EnableVector
+> ```
+> ```bash
+> "$SDD_PROJECTS_DIR/_shared-contracts/create-db.sh" orders_service --vector
+> ```
+
+---
+
+## 3. Architecture Selection Guide (Local AI Optimization)
 
 Both `new-service.ps1` and `new-service.sh` support four architectural styles (`-Architecture` / `--architecture`). Choosing the right pattern reduces local context window (VRAM) consumption and prevents cross-layer hallucinations:
 
@@ -88,20 +110,20 @@ Both `new-service.ps1` and `new-service.sh` support four architectural styles (`
 
 ---
 
-## 3. Supported Stacks & Test Verification Commands
+## 4. Supported Stacks & Test Verification Commands
 
 | Stack (`-Stack` / `--stack`) | Target Domain | Generated Config / Tooling | Auto-Verification Command in `.clinerules` |
 | :--- | :--- | :--- | :--- |
-| **`csharp`** | Backend Microservice | `src/`, `tests/UnitTests/` | `dotnet test` |
-| **`rust`** | Backend Microservice | `Cargo.toml`, `src/main.rs`, `tests/` | `cargo test` |
-| **`java`** | Backend Microservice | `src/main/java/com/app/<pkg>/`, `src/test/` | `mvn test` |
-| **`nodejs`** | Backend Microservice | `package.json`, `tsconfig.json`, `src/index.ts` | `npm test` (Vitest) |
-| **`python`** | Backend Microservice | `pyproject.toml`, `src/<pkg>/`, `tests/` | `pytest` |
+| **`csharp`** | Backend Microservice | `src/`, `tests/UnitTests/`, `.env.example` | `dotnet test` |
+| **`rust`** | Backend Microservice | `Cargo.toml`, `src/main.rs`, `tests/`, `.env.example` | `cargo test` |
+| **`java`** | Backend Microservice | `src/main/java/com/app/<pkg>/`, `src/test/`, `.env.example` | `mvn test` |
+| **`nodejs`** | Backend Microservice | `package.json`, `tsconfig.json`, `src/index.ts`, `.env.example` | `npm test` (Vitest) |
+| **`python`** | Backend Microservice | `pyproject.toml`, `src/<pkg>/`, `tests/`, `.env.example` | `pytest` |
 | **`expo-frontend`** | **Browser + Android App** | `app.json`, `orval.config.ts`, `tailwind.config.js`, `metro.config.js`, `babel.config.js`, Expo Router, NativeWind v4, TanStack Query | `npm run typecheck && npm test` |
 
 ---
 
-## 4. Directory Layout
+## 5. Directory Layout
 
 ```text
 <SDD_INFRA_DIR>/                          # Automation & documentation repository
@@ -115,16 +137,18 @@ Both `new-service.ps1` and `new-service.sh` support four architectural styles (`
 ├── asyncapi-template-v1.yaml             # Optional source template (embedded fallback in scripts)
 └── README.md                             # This guide
 
-<SDD_PROJECTS_DIR>/                       # Mounted as /workspace inside Open Terminal
+<SDD_PROJECTS_DIR>/                       # Mounted as /workspace inside sdd-open-terminal
 ├── _shared-contracts/                    # Auto-initialized on first run of new-service
-│   ├── compose.yaml                      # Shared local infrastructure (Postgres, NATS)
+│   ├── .env.example                      # Shared connection template for sdd-infra services
+│   ├── create-db.ps1                     # PowerShell helper to provision isolated DBs in sdd-postgres
+│   ├── create-db.sh                      # Bash helper to provision isolated DBs in sdd-postgres
 │   ├── openapi/
 │   │   └── openapi-template-v1.yaml      # OpenAPI 3.1.0 blueprint (consumed by backend & Orval)
 │   └── asyncapi/
 │       └── asyncapi-template-v1.yaml     # AsyncAPI 3.0.0 blueprint (NATS JetStream envelopes)
-├── project-csharp/                       # C# Service (Opened individually in VS Code)
-├── project-rust/                         # Rust Service (Opened individually in VS Code)
-├── project-java/                         # Java Service (Opened individually in VS Code)
+├── project-csharp/                       # C# Service (includes .env.example with isolated DB)
+├── project-rust/                         # Rust Service (includes .env.example with isolated DB)
+├── project-java/                         # Java Service (includes .env.example with isolated DB)
 ├── project-nodejs/                       # Node.js / TypeScript Service
 ├── project-python/                       # Python Service
 ├── project-frontend/                     # Expo (Browser + Android) App (Opened individually in VS Code)
@@ -133,7 +157,7 @@ Both `new-service.ps1` and `new-service.sh` support four architectural styles (`
 
 ---
 
-## 5. Prerequisites, Verification & Tool Configuration
+## 6. Prerequisites, Verification & Tool Configuration
 
 ### A. Install OpenSpec CLI
 ```bash
@@ -141,7 +165,7 @@ npm install -g @fission-ai/openspec@latest
 ```
 
 ### B. Verify Environment Setup (`check-env`)
-Run the diagnostic script to validate environment variables, installed CLIs (`git`, `openspec`, `node`, `podman`/`docker`, language SDKs), and the Open Terminal `/workspace` container mount:
+Run the diagnostic script to validate environment variables, installed CLIs (`git`, `openspec`, `node`, `podman`, language SDKs), and the Open Terminal `/workspace` container mount:
 
 ```powershell
 # Windows PowerShell
@@ -153,30 +177,42 @@ Run the diagnostic script to validate environment variables, installed CLIs (`gi
 "$SDD_INFRA_DIR/check-env.sh" --check-container
 ```
 
-### C. Open Terminal Container Volume
-In your Open WebUI / Open Terminal `compose.yaml`, mount `${SDD_PROJECTS_DIR}` to `/workspace` so Open WebUI can read and write contracts and specs directly on disk without copy-pasting:
+### C. Open Terminal Container Volume (`sdd-infra/compose.yaml`)
+The `open-terminal` service in `sdd-infra/compose.yaml` mounts `${SDD_PROJECTS_DIR:-/mnt/c/Projetos/SDD-projects}` to `/workspace` so Open WebUI can read and write contracts and specs directly on disk without copy-pasting:
 
 ```yaml
 services:
   open-terminal:
-    # ... existing image & config ...
+    image: ghcr.io/open-webui/open-terminal:latest
+    container_name: sdd-open-terminal
+    ports:
+      - "8001:8000"
     volumes:
-      - ${SDD_PROJECTS_DIR}:/workspace
+      - open-terminal:/home/user
+      - ${SDD_PROJECTS_DIR:-/mnt/c/Projetos/SDD-projects}:/workspace:z
 ```
 
 ### D. Open WebUI Model Preset (Full-Stack & Consolidation Architect)
-Create a custom **Model / Workspace Preset** in Open WebUI with **Open Terminal** enabled and paste this **System Prompt**:
+Create a custom **Model / Workspace Preset** in Open WebUI (`http://localhost:3000`) with **Open Terminal** enabled and paste this **System Prompt**:
 
 ```markdown
 You are a Principal Full-Stack Software Architect specializing in Spec-Driven Development (SDD) for microservices (C#, Rust, Java, Node.js, Python), cross-platform frontends (Expo React Native + Web with TypeScript, NativeWind v4, and Orval), and monolith consolidation (Modular Monoliths & Tauri v2 standalone apps).
 You have filesystem access via Open Terminal to `/workspace` (mapped to the host's SDD_PROJECTS_DIR).
+
+## Shared Infrastructure Context (`sdd-infra`)
+- Do NOT instruct agents to generate Docker/Podman compose files for local databases or brokers.
+- All backend services connect directly to the shared `sdd-infra` stack:
+  - PostgreSQL 17 (`pgvector`): `127.0.0.1:5432` (each service uses its own isolated database `<service_name>`)
+  - NATS JetStream: `nats://127.0.0.1:4222`
+  - Keycloak OIDC (Realm `sdd`): `http://localhost:8090/realms/sdd`
+  - OpenTelemetry Collector: gRPC `http://127.0.0.1:4317` / HTTP `http://127.0.0.1:4318`
 
 ## Your Responsibilities
 1. **Contract-First Design (Using Standard Templates):**
    - Before writing backend or frontend specs for API-backed features, inspect or create/update the target contract in `/workspace/_shared-contracts/openapi/<name>-v1.yaml` or `/workspace/_shared-contracts/asyncapi/<name>-events-v1.yaml`.
    - Use `/workspace/_shared-contracts/openapi/openapi-template-v1.yaml` and `/workspace/_shared-contracts/asyncapi/asyncapi-template-v1.yaml` as structural blueprints (preserve `X-Correlation-Id`, integer cents for currency, `ProblemDetails`, and standardized event envelopes).
 2. **Backend & Frontend OpenSpec Delta Authoring:**
-   - Read `/workspace/<project-name>/openspec/project.md` and `/workspace/<project-name>/.clinerules` first to match the project's stack and architecture (`hexagonal`, `clean`, `vsa`, `fcis`, or `expo-frontend`).
+   - Read `/workspace/<project-name>/openspec/project.md` and `/workspace/<project-name>/.clinerules` first to match the project's stack, database name, and architecture (`hexagonal`, `clean`, `vsa`, `fcis`, or `expo-frontend`).
    - Create feature change folders directly at `/workspace/<project-name>/openspec/changes/<feat-id>/`.
    - Write ONLY two concise, high-signal files per feature:
      - `proposal.md`: Scope, architectural/UI impact (screens, navigation routes, states: loading/empty/error/success), contract references, and Delta sections (`## ADDED`, `## MODIFIED`, `## REMOVED`).
@@ -192,21 +228,23 @@ You have filesystem access via Open Terminal to `/workspace` (mapped to the host
 ```
 
 ### E. Cline Local Provider Settings (VS Code)
-Configure Cline in VS Code (gear icon) for optimal local inference speed and accuracy:
-- **API Provider:** `Ollama` (`http://localhost:11434`) or `OpenAI Compatible` (`http://localhost:1234/v1` for LM Studio / `http://localhost:8080/v1` for `llama-server`).
-- **Context Window Size (`num_ctx`):** `32768` or `65536` (also set this on your server if using LM Studio or `llama-server`, alongside Flash Attention and `q8_0` KV cache).
+Configure Cline in VS Code (gear icon) to route through your local `sdd-litellm` proxy (`sdd-infra`):
+- **API Provider:** `OpenAI Compatible`
+- **Base URL:** `http://localhost:4000/v1`
+- **API Key:** Value of `LITELLM_MASTER_KEY` from `sdd-infra/.env`
+- **Model ID:** `muse-glimmer-1.5` (daily coding, `109.6 tok/s`, 128k context) or `qwen4-35b-a3b` (complex backend/SQL debugging, 64k context)
 - **Temperature:** `0.1`
 - **Auto-Approve:** Enable **Read project files** and **Execute safe commands** (`dotnet test`, `cargo test`, `mvn test`, `npm test`, `npm run typecheck`, `npm run generate:api`, `pytest`).
 
 ---
 
-## 6. Creating Projects & Microservices
+## 7. Creating Projects & Microservices
 
-Run `new-service.ps1` (Windows) or `new-service.sh` (Linux/WSL2) using your environment variables. On the first execution, it automatically creates `_shared-contracts`, copies/generates `openapi-template-v1.yaml` and `asyncapi-template-v1.yaml`, and creates a base `compose.yaml` (PostgreSQL + NATS).
+Run `new-service.ps1` (Windows) or `new-service.sh` (Linux/WSL2) using your environment variables. On the first execution, it automatically creates `_shared-contracts`, copies/generates `openapi-template-v1.yaml` and `asyncapi-template-v1.yaml`, generates `.env.example` and `create-db.ps1` / `create-db.sh`, and automatically provisions an isolated database in `sdd-postgres` for each backend microservice.
 
 ### Windows (PowerShell)
 ```powershell
-# Backend Microservices
+# Backend Microservices (auto-provisions isolated DB in sdd-postgres)
 & "$env:SDD_INFRA_DIR\new-service.ps1" -Name project-java -Stack java
 & "$env:SDD_INFRA_DIR\new-service.ps1" -Name project-csharp -Stack csharp -Architecture hexagonal
 & "$env:SDD_INFRA_DIR\new-service.ps1" -Name project-rust -Stack rust -Architecture fcis
@@ -222,7 +260,7 @@ sdd-new -Name project-frontend -Stack expo-frontend -Open
 
 ### Linux / WSL2 (Bash)
 ```bash
-# Backend Microservices
+# Backend Microservices (auto-provisions isolated DB in sdd-postgres)
 "$SDD_INFRA_DIR/new-service.sh" --name project-java --stack java
 "$SDD_INFRA_DIR/new-service.sh" --name project-csharp --stack csharp --architecture hexagonal
 "$SDD_INFRA_DIR/new-service.sh" --name project-rust --stack rust --architecture fcis
@@ -238,7 +276,7 @@ sdd-new --name project-frontend --stack expo-frontend --open
 
 ---
 
-## 7. Consolidating Microservices into a Monolith or Standalone App
+## 8. Consolidating Microservices into a Monolith or Standalone App
 
 Use `merge-services.ps1` (Windows) or `merge-services.sh` (Linux/WSL2) to combine existing projects into a single deployable unit while preserving clean boundaries:
 
@@ -250,10 +288,10 @@ Use `merge-services.ps1` (Windows) or `merge-services.sh` (Linux/WSL2) to combin
 ### Step 1: Scaffold Consolidation Workspace & Import Specs
 ```powershell
 # Windows PowerShell: Combine two Rust backend services into one Modular Monolith
-& "$env:SDD_INFRA_DIR\merge-services.ps1" -Name monolith-core -Sources @("orders-rust", "billing-rust") -Mode modular-monolith -TargetStack rust
+& "$env:SDD_INFRA_DIR\merge-services.ps1" -Name monolith-core -Sources "orders-rust,billing-rust" -Mode modular-monolith -TargetStack rust
 
 # Windows PowerShell: Combine Frontend + Rust Backend into a standalone Windows/Linux/Android Tauri v2 App
-& "$env:SDD_INFRA_DIR\merge-services.ps1" -Name app-standalone -Sources @("project-frontend", "project-rust") -Mode tauri-app -OpenVSCode
+& "$env:SDD_INFRA_DIR\merge-services.ps1" -Name app-standalone -Sources "project-frontend,project-rust" -Mode tauri-app -OpenVSCode
 ```
 
 ```bash
@@ -276,10 +314,10 @@ In Open WebUI (with **Open Terminal** active):
 
 ---
 
-## 8. Daily Feature Development Cycle (Full-Stack)
+## 9. Daily Feature Development Cycle (Full-Stack)
 
 ### Step 1: Author Contracts & Specs in Open WebUI
-In Open WebUI (with **Open Terminal** active and your **Full-Stack & Consolidation Architect** preset selected):
+In Open WebUI (`http://localhost:3000`, with **Open Terminal** active and your **Full-Stack & Consolidation Architect** preset selected):
 > *"Create feature `feat-01-order-creation` across backend and frontend:*
 > *1. Define `POST /api/v1/orders` in `/workspace/_shared-contracts/openapi/orders-v1.yaml` using `openapi-template-v1.yaml`.*
 > *2. Write `proposal.md` and `tasks.md` in `/workspace/project-rust/openspec/changes/feat-01-order-creation/`.*
@@ -287,7 +325,8 @@ In Open WebUI (with **Open Terminal** active and your **Full-Stack & Consolidati
 
 ### Step 2: Implement Backend in VS Code + Cline
 1. Open **only** `<SDD_PROJECTS_DIR>/project-rust` in VS Code.
-2. In Cline (**Act Mode**), run `/opsx:apply feat-01-order-creation`, verify tests pass, run `/opsx:archive feat-01-order-creation`, commit, and click **New Task**.
+2. Copy `.env.example` to `.env` (already pre-configured with `POSTGRES_DB=project_rust`, `NATS_URL`, `KEYCLOAK_ISSUER_URL`, and `OTEL_EXPORTER_OTLP_ENDPOINT`).
+3. In Cline (**Act Mode**), run `/opsx:apply feat-01-order-creation`, verify tests pass, run `/opsx:archive feat-01-order-creation`, commit, and click **New Task**.
 
 ### Step 3: Implement Frontend (Browser + Android) in VS Code + Cline
 1. Open **only** `<SDD_PROJECTS_DIR>/project-frontend` in VS Code.
