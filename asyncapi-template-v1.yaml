@@ -1,0 +1,169 @@
+asyncapi: 3.0.0
+info:
+  title: Service Event Contract Template
+  version: 1.0.0
+  description: >
+    Standard asynchronous event contract template for NATS / message brokers.
+    Save inside `_shared-contracts/asyncapi/<domain>-events-v1.yaml`.
+
+servers:
+  localNats:
+    host: localhost:4222
+    protocol: nats
+    description: Local NATS JetStream broker
+
+channels:
+  ordersCreated:
+    address: orders.v1.created
+    messages:
+      OrderCreated:
+        $ref: '#/components/messages/OrderCreatedMessage'
+
+  ordersCancelled:
+    address: orders.v1.cancelled
+    messages:
+      OrderCancelled:
+        $ref: '#/components/messages/OrderCancelledMessage'
+
+operations:
+  publishOrderCreated:
+    action: send
+    channel:
+      $ref: '#/channels/ordersCreated'
+    messages:
+      - $ref: '#/channels/ordersCreated/messages/OrderCreated'
+
+  consumeOrderCreated:
+    action: receive
+    channel:
+      $ref: '#/channels/ordersCreated'
+    messages:
+      - $ref: '#/channels/ordersCreated/messages/OrderCreated'
+
+components:
+  messages:
+    OrderCreatedMessage:
+      name: OrderCreated
+      title: Order Created Event
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/EventMetadataHeaders'
+      payload:
+        $ref: '#/components/schemas/OrderCreatedEnvelope'
+
+    OrderCancelledMessage:
+      name: OrderCancelled
+      title: Order Cancelled Event
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/EventMetadataHeaders'
+      payload:
+        $ref: '#/components/schemas/OrderCancelledEnvelope'
+
+  schemas:
+    EventMetadataHeaders:
+      type: object
+      required:
+        - correlation-id
+        - event-id
+        - event-type
+      properties:
+        correlation-id:
+          type: string
+          format: uuid
+        event-id:
+          type: string
+          format: uuid
+        event-type:
+          type: string
+          example: orders.v1.created
+
+    OrderCreatedEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - eventId
+        - eventType
+        - occurredAt
+        - correlationId
+        - sourceService
+        - data
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+          const: orders.v1.created
+        occurredAt:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
+          format: uuid
+        sourceService:
+          type: string
+          example: project-csharp
+        data:
+          $ref: '#/components/schemas/OrderCreatedData'
+
+    OrderCreatedData:
+      type: object
+      additionalProperties: false
+      required:
+        - orderId
+        - customerId
+        - totalAmountCents
+        - currency
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        totalAmountCents:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+
+    OrderCancelledEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - eventId
+        - eventType
+        - occurredAt
+        - correlationId
+        - sourceService
+        - data
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+          const: orders.v1.cancelled
+        occurredAt:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
+          format: uuid
+        sourceService:
+          type: string
+        data:
+          type: object
+          additionalProperties: false
+          required:
+            - orderId
+            - reason
+          properties:
+            orderId:
+              type: string
+              format: uuid
+            reason:
+              type: string

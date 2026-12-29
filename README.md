@@ -1,67 +1,128 @@
 # SDD (Spec-Driven Development) Workflow: Open WebUI + Open Terminal + VS Code Cline
 
-An end-to-end local AI workflow for solo microservices development (**C#, Rust, and Java**) following **Clean Architecture**:
-- **Open WebUI + Open Terminal:** Authors shared contracts (`OpenAPI` / `AsyncAPI`) and OpenSpec delta files (`proposal.md` + `tasks.md`) directly onto the filesystem.
-- **VS Code + Cline:** Opens a single target microservice folder, reads the pre-authored spec, implements code across Clean Architecture layers, and runs automated tests.
+An end-to-end local AI workflow for solo full-stack & microservices development (**C#, Rust, Java, Node.js, Python, and Expo Web + Android**) on **Windows (PowerShell)** and **Linux / WSL2 (Bash)**, supporting multiple architectural patterns (**Hexagonal, Clean, Vertical Slice, and Functional Core / Imperative Shell**):
+- **Open WebUI + Open Terminal:** Authors shared contracts (`OpenAPI` / `AsyncAPI`) based on standardized templates and writes OpenSpec delta files (`proposal.md` + `tasks.md`) for both backend services and frontend screens directly onto the filesystem.
+- **VS Code + Cline:** Opens a single target project folder, reads the pre-authored spec, implements code according to the project's chosen architecture, and runs automated typechecks and tests.
 
 ---
 
 ## 1. Environment Variables Setup (Run Once)
 
-To keep all scripts, containers, and paths portable without hardcoded directories, configure two user-level environment variables in PowerShell:
+Configure two environment variables (`SDD_PROJECTS_DIR` and `SDD_INFRA_DIR`) so all scripts, containers, and paths stay portable across Windows, Linux, and WSL2 without hardcoded directories.
+
+### Option A: Windows (PowerShell)
+Run once in PowerShell (user scope, no admin required):
 
 ```powershell
-[Environment]::SetEnvironmentVariable("SDD_PROJECTS_DIR", "C:\projects\SDD-projects", "User")
-[Environment]::SetEnvironmentVariable("SDD_INFRA_DIR", "C:\projects\impl-sdd-openwebui-cline", "User")
+[Environment]::SetEnvironmentVariable("SDD_PROJECTS_DIR", "C:\Projetos\SDD-projects", "User")
+[Environment]::SetEnvironmentVariable("SDD_INFRA_DIR", "C:\Projetos\Infraestrutura-geral\impl-sdd-openwebui-cline", "User")
 ```
 
 > **Note:** Restart your terminal and VS Code after setting these variables so they are loaded into your session.
 
-### Optional: PowerShell Profile Shortcut
-Add a helper function to your PowerShell `$PROFILE` (`notepad $PROFILE`) to scaffold services from any directory:
+#### Optional: PowerShell Profile Shortcut (`$PROFILE`)
+Add this helper function to your PowerShell profile (`notepad $PROFILE`) to scaffold projects from any folder:
 
 ```powershell
 function sdd-new {
     param(
         [Parameter(Mandatory = $true)][string]$Name,
-        [Parameter(Mandatory = $true)][ValidateSet("csharp", "rust", "java")][string]$Stack,
+        [Parameter(Mandatory = $true)][ValidateSet("csharp", "rust", "java", "nodejs", "python", "expo-frontend")][string]$Stack,
+        [ValidateSet("hexagonal", "clean", "vsa", "fcis")][string]$Architecture = "hexagonal",
         [switch]$Open
     )
-    & "$env:SDD_INFRA_DIR\new-service.ps1" -Name $Name -Stack $Stack -OpenVSCode:$Open
+    if ($PSBoundParameters.ContainsKey("Architecture")) {
+        & "$env:SDD_INFRA_DIR\new-service.ps1" -Name $Name -Stack $Stack -Architecture $Architecture -OpenVSCode:$Open
+    } else {
+        & "$env:SDD_INFRA_DIR\new-service.ps1" -Name $Name -Stack $Stack -OpenVSCode:$Open
+    }
 }
 ```
 
----
+### Option B: Linux / WSL2 (Bash / Zsh)
+Append the variables and optional `sdd-new` helper function to `~/.bashrc` (or `~/.zshrc`) and grant execute permission to `new-service.sh`:
 
-## 2. Directory Layout
+```bash
+cat <<'EOF' >> ~/.bashrc
 
-```text
-<SDD_INFRA_DIR>\                     # Automation & documentation repository
-├── new-service.ps1                  # Generic on-demand scaffolding script
-└── README.md                        # This guide
+# SDD Local AI Workflow Paths
+export SDD_PROJECTS_DIR="$HOME/projetos/SDD-projects"
+export SDD_INFRA_DIR="$HOME/projetos/Infraestrutura-geral/impl-sdd-openwebui-cline"
 
-<SDD_PROJECTS_DIR>\                  # Mounted as /workspace inside Open Terminal
-├── _shared-contracts\               # Written by Open WebUI; read-only reference for Cline
-│   ├── compose.yaml                 # Shared local infrastructure (Postgres, NATS)
-│   ├── openapi\                     # Synchronous REST contracts
-│   └── asyncapi\                    # Asynchronous event contracts
-├── project-csharp\                  # C# Service (Opened individually in VS Code)
-│   ├── .clinerules                  # Execution-focused rules for Cline
-│   ├── .clineignore                 # Binary exclusions to save context tokens
-│   ├── openspec\
-│   │   ├── project.md
-│   │   ├── specs\
-│   │   └── changes\                 # Written directly by Open WebUI via Open Terminal
-│   └── src\ ...
-├── project-rust\                    # Rust Service (Opened individually in VS Code)
-│   └── ...
-└── project-java\                    # Java Service (Opened individually in VS Code)
-    └── ...
+sdd-new() {
+    "$SDD_INFRA_DIR/new-service.sh" "$@"
+}
+EOF
+
+source ~/.bashrc
+chmod +x "$SDD_INFRA_DIR/new-service.sh"
 ```
 
 ---
 
-## 3. Prerequisites & Tool Configuration
+## 2. Architecture Selection Guide (Local AI Optimization)
+
+Both `new-service.ps1` and `new-service.sh` support four architectural styles (`-Architecture` / `--architecture`). Choosing the right pattern reduces local context window (VRAM) consumption and prevents cross-layer hallucinations:
+
+| Architecture (`-Architecture` / `--architecture`) | Folder Layout | Context (VRAM) Cost | Best Fit & Language Pairing |
+| :--- | :--- | :--- | :--- |
+| **`hexagonal`** *(Default Backend)* | `domain/`, `application/ports/{in,out}`, `application/usecases/`, `adapters/{in,out}` | Medium | **Java (Spring)**, **C#**, and **Node.js** microservices integrating multiple brokers/APIs. Explicitly separates driving vs. driven adapters. |
+| **`vsa`** *(Vertical Slice / Default Frontend)* | `shared/`, `features/<feature-name>/` (plus `app/` for Expo Router) | **Very Low** | **Expo (Web + Android)**, **C# (Minimal APIs)**, **Node.js**, and **Python (FastAPI)**. Cline opens only one feature folder per task, minimizing token usage. |
+| **`fcis`** *(Functional Core / Imperative Shell)* | `core/` (100% pure, 0 I/O), `shell/{api,messaging,persistence}` | Low | **Rust** and **Python**. Eliminates mock-heavy tests and avoids complex async trait/lifetime friction in core logic. |
+| **`clean`** *(Clean Architecture)* | `domain/`, `application/`, `infrastructure/`, `presentation/` (`Api/`) | Medium-High | Standardized enterprise structure across **C#, Rust, Java, Node.js, and Python**. |
+
+---
+
+## 3. Supported Stacks & Test Verification Commands
+
+| Stack (`-Stack` / `--stack`) | Target Domain | Generated Config / Tooling | Auto-Verification Command in `.clinerules` |
+| :--- | :--- | :--- | :--- |
+| **`csharp`** | Backend Microservice | `src/`, `tests/UnitTests/` | `dotnet test` |
+| **`rust`** | Backend Microservice | `Cargo.toml`, `src/main.rs`, `tests/` | `cargo test` |
+| **`java`** | Backend Microservice | `src/main/java/com/app/<pkg>/`, `src/test/` | `mvn test` |
+| **`nodejs`** | Backend Microservice | `package.json`, `tsconfig.json`, `src/index.ts` | `npm test` (Vitest) |
+| **`python`** | Backend Microservice | `pyproject.toml`, `src/<pkg>/`, `tests/` | `pytest` |
+| **`expo-frontend`** | **Browser + Android App** | `app.json`, `orval.config.ts`, `tailwind.config.js`, `metro.config.js`, `babel.config.js`, Expo Router, NativeWind v4, TanStack Query | `npm run typecheck && npm test` |
+
+---
+
+## 4. Directory Layout
+
+```text
+<SDD_INFRA_DIR>/                          # Automation & documentation repository
+├── new-service.ps1                       # Windows PowerShell scaffolding script
+├── new-service.sh                        # Linux / WSL2 Bash scaffolding script
+├── openapi-template-v1.yaml              # Optional source template (embedded fallback in scripts)
+├── asyncapi-template-v1.yaml             # Optional source template (embedded fallback in scripts)
+└── README.md                             # This guide
+
+<SDD_PROJECTS_DIR>/                       # Mounted as /workspace inside Open Terminal
+├── _shared-contracts/                    # Auto-initialized on first run of new-service
+│   ├── compose.yaml                      # Shared local infrastructure (Postgres, NATS)
+│   ├── openapi/
+│   │   └── openapi-template-v1.yaml      # OpenAPI 3.1.0 blueprint (consumed by backend & Orval)
+│   └── asyncapi/
+│       └── asyncapi-template-v1.yaml     # AsyncAPI 3.0.0 blueprint (NATS JetStream envelopes)
+├── project-csharp/                       # C# Service (Opened individually in VS Code)
+├── project-rust/                         # Rust Service (Opened individually in VS Code)
+├── project-java/                         # Java Service (Opened individually in VS Code)
+├── project-nodejs/                       # Node.js / TypeScript Service
+├── project-python/                       # Python Service
+└── project-frontend/                     # Expo (Browser + Android) App (Opened individually in VS Code)
+    ├── tailwind.config.js                # NativeWind v4 + Tailwind preset
+    ├── metro.config.js                   # Metro bundler wrapped with withNativeWind
+    ├── babel.config.js                   # Expo preset with jsxImportSource: "nativewind"
+    ├── nativewind-env.d.ts               # TypeScript className definitions
+    ├── orval.config.ts                   # OpenAPI -> TanStack Query hooks generator
+    └── src/
+        ├── app/                          # Expo Router layouts, global.css & routes
+        ├── features/                     # Feature-sliced UI modules (screens, components, hooks)
+        └── shared/                       # Generated API hooks (api/generated), UI primitives & lib
+```
+
+---
+
+## 5. Prerequisites & Tool Configuration
 
 ### A. Install OpenSpec CLI
 ```bash
@@ -69,7 +130,7 @@ npm install -g @fission-ai/openspec@latest
 ```
 
 ### B. Open Terminal Container Volume
-In your Open WebUI / Open Terminal `compose.yaml`, mount `${SDD_PROJECTS_DIR}` to `/workspace` so Open WebUI can read and write specs directly on disk without copy-pasting:
+In your Open WebUI / Open Terminal `compose.yaml`, mount `${SDD_PROJECTS_DIR}` to `/workspace` so Open WebUI can read and write contracts and specs directly on disk without copy-pasting:
 
 ```yaml
 services:
@@ -79,24 +140,25 @@ services:
       - ${SDD_PROJECTS_DIR}:/workspace
 ```
 
-### C. Open WebUI Model Preset (Architect & Spec Author)
-Create a custom **Model / Workspace Preset** in Open WebUI with **Open Terminal** enabled and set the following **System Prompt**:
+### C. Open WebUI Model Preset (Full-Stack Architect & Spec Author)
+Create a custom **Model / Workspace Preset** in Open WebUI with **Open Terminal** enabled and paste this **System Prompt**:
 
 ```markdown
-You are a Principal Software Architect specializing in Spec-Driven Development (SDD) and Clean Architecture for microservices (C#, Rust, Java).
+You are a Principal Full-Stack Software Architect specializing in Spec-Driven Development (SDD) for microservices (C#, Rust, Java, Node.js, Python) and cross-platform frontends (Expo React Native + Web with TypeScript, NativeWind v4, and Orval).
 You have filesystem access via Open Terminal to `/workspace` (mapped to the host's SDD_PROJECTS_DIR).
 
 ## Your Responsibilities
-1. **Contract-First Design:**
-   - Before writing service specs for cross-service features, inspect or create/update the target contract in `/workspace/_shared-contracts/openapi/<name>.yaml` or `/workspace/_shared-contracts/asyncapi/<name>.yaml`.
-2. **OpenSpec Delta Authoring:**
-   - Create feature change folders directly at `/workspace/<service-name>/openspec/changes/<feat-id>/`.
+1. **Contract-First Design (Using Standard Templates):**
+   - Before writing backend or frontend specs for API-backed features, inspect or create/update the target contract in `/workspace/_shared-contracts/openapi/<name>-v1.yaml` or `/workspace/_shared-contracts/asyncapi/<name>-events-v1.yaml`.
+   - Use `/workspace/_shared-contracts/openapi/openapi-template-v1.yaml` and `/workspace/_shared-contracts/asyncapi/asyncapi-template-v1.yaml` as structural blueprints (preserve `X-Correlation-Id`, integer cents for currency, `ProblemDetails`, and standardized event envelopes).
+2. **Backend & Frontend OpenSpec Delta Authoring:**
+   - Read `/workspace/<project-name>/openspec/project.md` and `/workspace/<project-name>/.clinerules` first to match the project's stack and architecture (`hexagonal`, `clean`, `vsa`, `fcis`, or `expo-frontend`).
+   - Create feature change folders directly at `/workspace/<project-name>/openspec/changes/<feat-id>/`.
    - Write ONLY two concise, high-signal files per feature:
-     - `proposal.md`: Scope, architectural impact, contract references, and Delta sections (`## ADDED`, `## MODIFIED`, `## REMOVED`).
-     - `tasks.md`: Atomic, verifiable checklist grouped strictly by Clean Architecture layers (`Domain` -> `Application` -> `Infrastructure` -> `Api`/`Presentation` -> `Tests`).
+     - `proposal.md`: Scope, architectural/UI impact (screens, navigation routes, states: loading/empty/error/success), contract references, and Delta sections (`## ADDED`, `## MODIFIED`, `## REMOVED`).
+     - `tasks.md`: Atomic, verifiable checklist grouped strictly by the project's folders (for `expo-frontend`: Orval API generation -> `src/shared/ui` -> `src/features/<feature>` -> `src/app/` routes -> `tests/`).
 3. **Token & Context Hygiene:**
    - Keep `proposal.md` and `tasks.md` short, concrete, and unambiguous so a local coding agent (Cline) can execute them with minimal context overhead.
-   - Read `/workspace/<service-name>/openspec/project.md` and relevant files in `/workspace/_shared-contracts/` before drafting specs.
    - Do NOT write full application source code; your output is strictly contracts and OpenSpec files on disk.
 ```
 
@@ -105,59 +167,83 @@ Configure Cline in VS Code (gear icon) for optimal local inference speed and acc
 - **API Provider:** `Ollama` (`http://localhost:11434`) or `OpenAI Compatible` (`http://localhost:1234/v1` for LM Studio / `http://localhost:8080/v1` for `llama-server`).
 - **Context Window Size (`num_ctx`):** `32768` or `65536` (also set this on your server if using LM Studio or `llama-server`, alongside Flash Attention and `q8_0` KV cache).
 - **Temperature:** `0.1`
-- **Auto-Approve:** Enable **Read project files** and **Execute safe commands** (`dotnet test`, `cargo test`, `mvn test`).
+- **Auto-Approve:** Enable **Read project files** and **Execute safe commands** (`dotnet test`, `cargo test`, `mvn test`, `npm test`, `npm run typecheck`, `npm run generate:api`, `pytest`).
 
 ---
 
-## 4. Creating New Microservices
+## 6. Creating Projects & Microservices
 
-Run `new-service.ps1` using your environment variables. On the first execution, it automatically creates `_shared-contracts` and a base `compose.yaml` (PostgreSQL + NATS).
+Run `new-service.ps1` (Windows) or `new-service.sh` (Linux/WSL2) using your environment variables. On the first execution, it automatically creates `_shared-contracts`, copies/generates `openapi-template-v1.yaml` and `asyncapi-template-v1.yaml`, and creates a base `compose.yaml` (PostgreSQL + NATS).
 
+### Windows (PowerShell)
 ```powershell
-# Using environment variables directly
-& "$env:SDD_INFRA_DIR\new-service.ps1" -Name project-csharp -Stack csharp
-& "$env:SDD_INFRA_DIR\new-service.ps1" -Name project-rust -Stack rust
+# Backend Microservices
 & "$env:SDD_INFRA_DIR\new-service.ps1" -Name project-java -Stack java
+& "$env:SDD_INFRA_DIR\new-service.ps1" -Name project-csharp -Stack csharp -Architecture hexagonal
+& "$env:SDD_INFRA_DIR\new-service.ps1" -Name project-rust -Stack rust -Architecture fcis
+& "$env:SDD_INFRA_DIR\new-service.ps1" -Name project-nodejs -Stack nodejs -Architecture vsa
+& "$env:SDD_INFRA_DIR\new-service.ps1" -Name project-python -Stack python -Architecture vsa
+
+# Cross-Platform Frontend (Browser + Android via Expo, NativeWind v4 & Orval)
+& "$env:SDD_INFRA_DIR\new-service.ps1" -Name project-frontend -Stack expo-frontend
 
 # Or using the PowerShell profile shortcut (with -Open to launch VS Code immediately)
-sdd-new -Name payment-rust -Stack rust -Open
+sdd-new -Name project-frontend -Stack expo-frontend -Open
+```
+
+### Linux / WSL2 (Bash)
+```bash
+# Backend Microservices
+"$SDD_INFRA_DIR/new-service.sh" --name project-java --stack java
+"$SDD_INFRA_DIR/new-service.sh" --name project-csharp --stack csharp --architecture hexagonal
+"$SDD_INFRA_DIR/new-service.sh" --name project-rust --stack rust --architecture fcis
+"$SDD_INFRA_DIR/new-service.sh" --name project-nodejs --stack nodejs --architecture vsa
+"$SDD_INFRA_DIR/new-service.sh" --name project-python --stack python --architecture vsa
+
+# Cross-Platform Frontend (Browser + Android via Expo, NativeWind v4 & Orval)
+"$SDD_INFRA_DIR/new-service.sh" --name project-frontend --stack expo-frontend
+
+# Or using the shell shortcut (with --open to launch VS Code immediately)
+sdd-new --name project-frontend --stack expo-frontend --open
+```
+
+### Initialize Frontend Dependencies & Generate API Hooks (First Time)
+```bash
+# Run inside <SDD_PROJECTS_DIR>/project-frontend
+npm install
+npm run generate:api   # Generates TanStack Query hooks from ../_shared-contracts/openapi/
+npm run web            # Run in browser
+npm run android        # Run on Android emulator / device
 ```
 
 ### Start Shared Local Infrastructure
-```powershell
+```bash
+# Windows PowerShell
 docker compose -f "$env:SDD_PROJECTS_DIR\_shared-contracts\compose.yaml" up -d
+
+# Linux / WSL2 Bash (or replace docker with podman)
+docker compose -f "$SDD_PROJECTS_DIR/_shared-contracts/compose.yaml" up -d
 ```
-*(Or replace `docker` with `podman` if using Podman).*
 
 ---
 
-## 5. Daily Feature Development Cycle
+## 7. Daily Feature Development Cycle (Full-Stack)
 
 ### Step 1: Author Contracts & Specs in Open WebUI
-In Open WebUI (with **Open Terminal** active and your **Architect & Spec Author** preset selected):
-> *"Create feature `feat-01-order-processing` for `project-rust`. First, define the `OrderCreated` event schema in `/workspace/_shared-contracts/asyncapi/order-events.yaml`. Then, write `proposal.md` and `tasks.md` inside `/workspace/project-rust/openspec/changes/feat-01-order-processing/`."*
+In Open WebUI (with **Open Terminal** active and your **Full-Stack Architect & Spec Author** preset selected):
+> *"Create feature `feat-01-order-creation` across backend and frontend:*
+> *1. Define `POST /api/v1/orders` in `/workspace/_shared-contracts/openapi/orders-v1.yaml` using `openapi-template-v1.yaml`.*
+> *2. Write `proposal.md` and `tasks.md` in `/workspace/project-rust/openspec/changes/feat-01-order-creation/`.*
+> *3. Write `proposal.md` and `tasks.md` in `/workspace/project-frontend/openspec/changes/feat-01-order-creation/` for the Web + Android order form and list screens."*
 
-Open Terminal writes all files directly into `$env:SDD_PROJECTS_DIR`.
+Open Terminal writes all files directly into `SDD_PROJECTS_DIR`.
 
-### Step 2: Implement & Test in VS Code + Cline
-1. Open **only the target microservice folder** in VS Code (never the parent folder):
-   ```powershell
-   code "$env:SDD_PROJECTS_DIR\project-rust"
-   ```
-2. Switch Cline to **Act Mode** and execute:
-   ```text
-   /opsx:apply feat-01-order-processing
-   ```
-3. Cline reads `.clinerules`, `openspec/changes/feat-01-order-processing/`, and the specific contract file in `../_shared-contracts/`, implements the code across Clean Architecture layers, and runs `dotnet test`, `cargo test`, or `mvn test` until all tests pass.
+### Step 2: Implement Backend in VS Code + Cline
+1. Open **only** `<SDD_PROJECTS_DIR>/project-rust` in VS Code.
+2. In Cline (**Act Mode**), run `/opsx:apply feat-01-order-creation`, verify tests pass, run `/opsx:archive feat-01-order-creation`, commit, and click **New Task**.
 
-### Step 3: Archive, Commit & Reset Context
-1. Archive the completed delta spec in Cline:
-   ```text
-   /opsx:archive feat-01-order-processing
-   ```
-2. Commit your changes in Git:
-   ```bash
-   git add .
-   git commit -m "feat: implement order processing"
-   ```
-3. Click **New Task** in Cline to clear the conversation history and reset the context window before starting the next feature.
+### Step 3: Implement Frontend (Browser + Android) in VS Code + Cline
+1. Open **only** `<SDD_PROJECTS_DIR>/project-frontend` in VS Code.
+2. In Cline (**Act Mode**), run `/opsx:apply feat-01-order-creation`.
+   - Cline updates `orval.config.ts` (if needed), runs `npm run generate:api` to sync types/hooks from `orders-v1.yaml`, builds the cross-platform UI using NativeWind `className` utilities in `src/features/orders/` and `src/app/`, and runs `npm run typecheck && npm test`.
+3. Archive the spec (`/opsx:archive feat-01-order-creation`), commit, and click **New Task**.
